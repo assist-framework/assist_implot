@@ -1,0 +1,9 @@
+# CMake package configuration file for the plugin
+
+@PACKAGE_GUARD@
+@PACKAGE_INIT@
+
+
+find_package(assist_core REQUIRED)
+find_package(assist_imgui REQUIRED)
+
