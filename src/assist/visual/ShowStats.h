@@ -25,39 +25,38 @@ public:
 
 	ShowStats()
 	{
-        m_context = ImPlot::CreateContext();
+
 	}
 
-    template <typename T>
-    inline T RandomRange(T min, T max) {
-        T scale = rand() / (T) RAND_MAX;
-        return min + scale * ( max - min );
-    }
+    void draw(FlowView * fw) override {
+//        bool activated = assist::core::helper::AdvancedTimer::isActivated();
 
-    ImVec4 RandomColor() {
-        ImVec4 col;
-        col.x = RandomRange(0.0f,1.0f);
-        col.y = RandomRange(0.0f,1.0f);
-        col.z = RandomRange(0.0f,1.0f);
-        col.w = 1.0f;
-        return col;
-    }
+//        ImGui::Checkbox("Activate",&activated);
 
-	virtual void draw(FlowView * fw) override
-	{
+//        if (activated) {
+//            assist::core::helper::AdvancedTimer::activate();
+//        } else {
+//            assist::core::helper::AdvancedTimer::deActivate();
+//            return;
+//        }
 
-		if(!assist::core::helper::AdvancedTimer::isActivated())
-			assist::core::helper::AdvancedTimer::activate();
+
+//		if(!assist::core::helper::AdvancedTimer::isActivated())
+//			assist::core::helper::AdvancedTimer::activate();
 
 		
-		assist::core::helper::TimerScheduler* timeS = fw->getContext()->internalData().get_or_create<assist::core::helper::TimerScheduler>();
-		timeS->startScheduler();
+//		assist::core::helper::TimerScheduler* timeS = fw->getContext()->internalData().get_or_create<assist::core::helper::TimerScheduler>();
+//		timeS->startScheduler();
 
-		if(ImGui::Checkbox("Print Log",&(timeS->d_printLog.beginEdit())))
-			timeS->d_printLog.endEdit();
-		ImGui::SameLine();
-		if(ImGui::InputInt("Time integration (ms)",&(timeS->d_ellapsed.beginEdit())))
-			timeS->d_ellapsed.endEdit();
+//		if(ImGui::Checkbox("Print Log",&(timeS->d_printLog.beginEdit())))
+//			timeS->d_printLog.endEdit();
+//		ImGui::SameLine();
+
+        double freq = assist::core::helper::AdvancedTimer::getFrequencyUpdate();
+        if (ImGui::InputDouble("Time integration (ms)",&freq))
+            assist::core::helper::AdvancedTimer::setFrequencyUpdate(freq);
+
+//        if (freq == 0) return;
 
 		ImGui::BeginTable(" ",7,ImGuiTableFlags_Resizable|ImGuiTableFlags_BordersInnerV|ImGuiTableFlags_BordersOuterV);
 		ImGui::TableHeadersRow();
@@ -130,34 +129,39 @@ public:
 
 //        static float alpha = 1.0f;
 //        ImGui::DragFloat("Alpha",&alpha,0.01f,0,1);
-        if (ImPlot::BeginPlot("Shaded Plots")) {
+        if (ImPlot::BeginPlot("Timeline")) {
             ImPlot::SetupAxes("X","Y",xflags|ImPlotAxisFlags_NoLabel,yflags|ImPlotAxisFlags_NoLabel|ImPlotAxisFlags_NoTickMarks|ImPlotAxisFlags_NoTickLabels);
 //            ImPlot::PushStyleVar(ImPlotStyleVar_FillAlpha, alpha);
 
             ImPlot::SetupLegend(ImPlotLocation_East, ImPlotLegendFlags_Outside);
 
-            float xs[2] = { 0 , 100};
-            float yu[2] = { 0+0.5 , 0+0.5};
-            float yd[2] = { 0-0.5 , 0-0.5};
-            ImPlot::PlotShaded("Total",xs,yu,yd,2);
-
-            for (unsigned i=0;i<100;i++) {
-                float xs[2] = { i+i*10 , i+5+i*10};
-                float yu[2] = { 1+0.5 , 1+0.5};
-                float yd[2] = { 1-0.5 , 1-0.5};
-
-                std::stringstream ss;
-                ss << "Uncertain Data" << i << std::endl;
-
-                ImPlot::PlotShaded(ss.str().c_str(),xs,yu,yd,2);
-            }
+            print_plot("root",&core::helper::AdvancedTimer::getStat(),0);
 
             ImPlot::EndPlot();
         }
 	}
 
+    void print_plot(const char * name, const assist::core::helper::AdvancedTimer::TimeStat * stat, unsigned level) {
+        const float width=0.4;
+        float level_up[2] = { level+width , level+width};
+        float level_down[2] = { level-width , level-width};
 
-	static void print(const assist::core::helper::AdvancedTimer::TimeStat * stat, unsigned level, double total, double& elapsed, std::string& maxDepth) {
+//        std::cout << "TEST " << name << " ==> " << stat->m_start_end.size() << std::endl;
+        for (unsigned i=0;i<stat->m_start_end.size();i++) {
+////            float data[2] = { level-width , level-width};
+            float * data = (float*) &stat->m_start_end[i];
+//            std::cout << "PRINT DATA = " << name << " " << data[0] << " " << data[1] << std::endl;
+//            std::cout << "CHECK DATA = " << name << " " << stat->m_start_end[i].start << " " << stat->m_start_end[i].end << std::endl;
+
+            ImPlot::PlotShaded(name,data,level_up,level_down,2);
+        }
+
+        for (auto it = stat->m_map.begin();it != stat->m_map.end();it++) {
+            print_plot(it->first.c_str(), it->second.get(), level+1);
+        }
+    }
+
+    void print(const assist::core::helper::AdvancedTimer::TimeStat * stat, unsigned level, double total, double& elapsed, std::string& maxDepth) {
 //        auto last = assist::core::helper::AdvancedTimer::getLast();
 
 		for (auto it = stat->m_map.begin();it != stat->m_map.end();it++)
@@ -199,10 +203,6 @@ public:
 			print(it->second.get(), level+1, total,elapsed,maxDepth);
 		}
 	}
-
-private:
-    ImPlotContext * m_context;
-
 };
 
 }
