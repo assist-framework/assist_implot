@@ -6,4 +6,4 @@
 
 find_package(assist_core REQUIRED)
 find_package(assist_imgui REQUIRED)
-
+find_package(implot REQUIRED)

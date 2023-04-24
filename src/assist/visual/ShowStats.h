@@ -15,6 +15,7 @@
 #include <assist/core/helper/BackTrace.h>
 #include <assist/core/helper/AdvancedTimer.h>
 #include <assist/core/helper/Scheduler.h>
+#include <implot.h>
 
 namespace assist::visual {
 
@@ -24,7 +25,23 @@ public:
 
 	ShowStats()
 	{
+        m_context = ImPlot::CreateContext();
 	}
+
+    template <typename T>
+    inline T RandomRange(T min, T max) {
+        T scale = rand() / (T) RAND_MAX;
+        return min + scale * ( max - min );
+    }
+
+    ImVec4 RandomColor() {
+        ImVec4 col;
+        col.x = RandomRange(0.0f,1.0f);
+        col.y = RandomRange(0.0f,1.0f);
+        col.z = RandomRange(0.0f,1.0f);
+        col.w = 1.0f;
+        return col;
+    }
 
 	virtual void draw(FlowView * fw) override
 	{
@@ -92,6 +109,51 @@ public:
 		ImGuiIO& io = ImGui::GetIO();
 		ImGui::Text("FPS %f ",io.Framerate);
 		ImGui::EndTable();
+
+
+
+        ImGui::BulletText("The Y-axis has been configured to auto-fit to only the data visible in X-axis range.");
+        ImGui::BulletText("Zoom and pan the X-axis. Disable Stems to see a difference in fit.");
+        ImGui::BulletText("If ImPlotAxisFlags_RangeFit is disabled, the axis will fit ALL data.");
+        static ImPlotAxisFlags xflags = ImPlotAxisFlags_None;
+        static ImPlotAxisFlags yflags = ImPlotAxisFlags_AutoFit|ImPlotAxisFlags_RangeFit;
+        ImGui::TextUnformatted("X: "); ImGui::SameLine();
+        ImGui::CheckboxFlags("ImPlotAxisFlags_AutoFit##X", (unsigned int*)&xflags, ImPlotAxisFlags_AutoFit); ImGui::SameLine();
+        ImGui::CheckboxFlags("ImPlotAxisFlags_RangeFit##X", (unsigned int*)&xflags, ImPlotAxisFlags_RangeFit);
+        ImGui::TextUnformatted("Y: "); ImGui::SameLine();
+        ImGui::CheckboxFlags("ImPlotAxisFlags_AutoFit##Y", (unsigned int*)&yflags, ImPlotAxisFlags_AutoFit); ImGui::SameLine();
+        ImGui::CheckboxFlags("ImPlotAxisFlags_RangeFit##Y", (unsigned int*)&yflags, ImPlotAxisFlags_RangeFit);
+
+//        static float y1[2] = { 1.0f, 1.0f };
+//        static float y1[2] = { 1.0f, 1.0f };
+//        static float y2[2] = { 2.0f, 2.0f };
+
+//        static float alpha = 1.0f;
+//        ImGui::DragFloat("Alpha",&alpha,0.01f,0,1);
+        if (ImPlot::BeginPlot("Shaded Plots")) {
+            ImPlot::SetupAxes("X","Y",xflags|ImPlotAxisFlags_NoLabel,yflags|ImPlotAxisFlags_NoLabel|ImPlotAxisFlags_NoTickMarks|ImPlotAxisFlags_NoTickLabels);
+//            ImPlot::PushStyleVar(ImPlotStyleVar_FillAlpha, alpha);
+
+            ImPlot::SetupLegend(ImPlotLocation_East, ImPlotLegendFlags_Outside);
+
+            float xs[2] = { 0 , 100};
+            float yu[2] = { 0+0.5 , 0+0.5};
+            float yd[2] = { 0-0.5 , 0-0.5};
+            ImPlot::PlotShaded("Total",xs,yu,yd,2);
+
+            for (unsigned i=0;i<100;i++) {
+                float xs[2] = { i+i*10 , i+5+i*10};
+                float yu[2] = { 1+0.5 , 1+0.5};
+                float yd[2] = { 1-0.5 , 1-0.5};
+
+                std::stringstream ss;
+                ss << "Uncertain Data" << i << std::endl;
+
+                ImPlot::PlotShaded(ss.str().c_str(),xs,yu,yd,2);
+            }
+
+            ImPlot::EndPlot();
+        }
 	}
 
 
@@ -138,6 +200,8 @@ public:
 		}
 	}
 
+private:
+    ImPlotContext * m_context;
 
 };
 
