@@ -50,13 +50,16 @@ public:
 
 //		if(ImGui::Checkbox("Print Log",&(timeS->d_printLog.beginEdit())))
 //			timeS->d_printLog.endEdit();
-//		ImGui::SameLine();
+
+        ImGui::Text("Scheduler FPS = %d",core::helper::AdvancedTimer::getSchedulerFPS());
 
         double freq = assist::core::helper::AdvancedTimer::getFrequencyUpdate();
         if (ImGui::InputDouble("Time integration (ms)",&freq))
             assist::core::helper::AdvancedTimer::setFrequencyUpdate(freq);
 
-//        if (freq == 0) return;
+//        ImGui::SameLine();
+
+        if (freq == 0) return;
 
 		ImGui::BeginTable(" ",7,ImGuiTableFlags_Resizable|ImGuiTableFlags_BordersInnerV|ImGuiTableFlags_BordersOuterV);
 		ImGui::TableHeadersRow();
