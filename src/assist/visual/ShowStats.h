@@ -131,8 +131,7 @@ public:
 //        ImGui::DragFloat("Alpha",&alpha,0.01f,0,1);
         if (ImPlot::BeginPlot("Timeline")) {
             ImPlot::SetupAxes("X","Y",xflags|ImPlotAxisFlags_NoLabel,yflags|ImPlotAxisFlags_NoLabel|ImPlotAxisFlags_NoTickMarks|ImPlotAxisFlags_NoTickLabels);
-//            ImPlot::PushStyleVar(ImPlotStyleVar_FillAlpha, alpha);
-
+            ImPlot::SetupAxisLimitsConstraints(ImAxis_X1, 0, INFINITY);
             ImPlot::SetupLegend(ImPlotLocation_East, ImPlotLegendFlags_Outside);
 
             print_plot("root",&core::helper::AdvancedTimer::getStat(),0);
