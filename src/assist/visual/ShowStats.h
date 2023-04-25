@@ -75,13 +75,8 @@ public:
         float level_up[2] = { level+width , level+width};
         float level_down[2] = { level-width , level-width};
 
-//        std::cout << "TEST " << name << " ==> " << stat->m_start_end.size() << std::endl;
         for (unsigned i=0;i<stat->m_start_end.size();i++) {
-////            float data[2] = { level-width , level-width};
             float * data = (float*) &stat->m_start_end[i];
-//            std::cout << "PRINT DATA = " << name << " " << data[0] << " " << data[1] << std::endl;
-//            std::cout << "CHECK DATA = " << name << " " << stat->m_start_end[i].start << " " << stat->m_start_end[i].end << std::endl;
-
             ImPlot::PlotShaded(name,data,level_up,level_down,2);
         }
 
@@ -169,7 +164,7 @@ public:
                 ImPlot::PlotLine("",autofit,y,2);
             }
 
-            ImPlot::SetupAxes("X","Y",xflags,ImPlotAxisFlags_AutoFit|ImPlotAxisFlags_NoTickMarks|ImPlotAxisFlags_NoGridLines|ImPlotAxisFlags_NoLabel|ImPlotAxisFlags_NoTickMarks);
+            ImPlot::SetupAxes("X","Y",xflags,ImPlotAxisFlags_AutoFit|ImPlotAxisFlags_NoTickMarks|ImPlotAxisFlags_NoGridLines|ImPlotAxisFlags_NoLabel|ImPlotAxisFlags_NoTickLabels);
             ImPlot::SetupAxisLimitsConstraints(ImAxis_X1, 0, freq);
             ImPlot::SetupLegend(ImPlotLocation_East, ImPlotLegendFlags_Outside|ImPlotLocation_South);
 
@@ -243,7 +238,7 @@ public:
 
         ImGui::TableSetColumnIndex(3);
         ImGuiIO& io = ImGui::GetIO();
-        ImGui::Text("FPS %f ",io.Framerate);
+        ImGui::Text("Gui FPS %f ",io.Framerate);
         ImGui::EndTable();
     }
 
