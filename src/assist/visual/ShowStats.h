@@ -25,35 +25,24 @@ public:
 
 	ShowStats()
     : m_autofit(true)
-    , m_timeline(true) {}
+    , m_timeline(true)
+    , m_show_prev(false) {}
 
-    void draw(FlowView * fw) override {
-//        bool activated = assist::core::helper::AdvancedTimer::isActivated();
-
-//        ImGui::Checkbox("Activate",&activated);
-
-//        if (activated) {
-//            assist::core::helper::AdvancedTimer::activate();
-//        } else {
-//            assist::core::helper::AdvancedTimer::deActivate();
-//            return;
-//        }
-
-
-//		if(!assist::core::helper::AdvancedTimer::isActivated())
-//			assist::core::helper::AdvancedTimer::activate();
-
-		
-//		assist::core::helper::TimerScheduler* timeS = fw->getContext()->internalData().get_or_create<assist::core::helper::TimerScheduler>();
-//		timeS->startScheduler();
-
+    void draw(FlowView * /*fw*/) override {
         ImGui::Text("Scheduler FPS = %d",core::helper::AdvancedTimer::getSchedulerFPS());
 
+        ImGui::Checkbox("Show Previous",&m_show_prev);
 
+        bool update = true;
 
-        bool update = assist::core::helper::AdvancedTimer::isUpdated();
-        if (ImGui::Checkbox("Update",&update)) {
-            assist::core::helper::AdvancedTimer::setUpdate(update);
+        if ( ! m_show_prev) {
+            ImGui::SameLine();
+            update = assist::core::helper::AdvancedTimer::isUpdated();
+            if (ImGui::Checkbox("Update",&update)) {
+                assist::core::helper::AdvancedTimer::setUpdate(update);
+            }
+        } else if (!assist::core::helper::AdvancedTimer::isUpdated()) {
+            assist::core::helper::AdvancedTimer::setUpdate(true);
         }
 
         ImGui::SameLine();
@@ -64,11 +53,14 @@ public:
 
         if (freq == 0) return;
 
-        const auto & stat = (update) ? assist::core::helper::AdvancedTimer::getStat() : assist::core::helper::AdvancedTimer::getLast();
+        const core::helper::AdvancedTimer::TimeStat * stat;
+        if (m_show_prev) stat = &assist::core::helper::AdvancedTimer::getLast();
+        else if (update) stat = &assist::core::helper::AdvancedTimer::getStat();
+        else stat = &assist::core::helper::AdvancedTimer::getLast();
 
-        draw_timeline(&stat);
+        draw_timeline(stat);
         ImGui::Separator();
-        draw_table(&stat);
+        draw_table(stat);
 	}
 
     void print_plot(const char * name, const assist::core::helper::AdvancedTimer::TimeStat * stat, unsigned level) {
@@ -246,6 +238,7 @@ public:
 private:
     bool m_autofit;
     bool m_timeline;
+    bool m_show_prev;
 };
 
 }
