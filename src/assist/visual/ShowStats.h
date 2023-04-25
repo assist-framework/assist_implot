@@ -67,6 +67,7 @@ public:
         const auto & stat = (update) ? assist::core::helper::AdvancedTimer::getStat() : assist::core::helper::AdvancedTimer::getLast();
 
         draw_timeline(&stat);
+        ImGui::Separator();
         draw_table(&stat);
 	}
 
