@@ -64,108 +64,10 @@ public:
 
         if (freq == 0) return;
 
-		ImGui::BeginTable(" ",7,ImGuiTableFlags_Resizable|ImGuiTableFlags_BordersInnerV|ImGuiTableFlags_BordersOuterV);
-		ImGui::TableHeadersRow();
+        const auto & stat = (update) ? assist::core::helper::AdvancedTimer::getStat() : assist::core::helper::AdvancedTimer::getLast();
 
-		ImGui::TableSetColumnIndex(0);
-		ImGui::Text("Level");
-		ImGui::TableSetColumnIndex(1);
-		ImGui::Text("Nb call");
-		ImGui::TableSetColumnIndex(2);
-		ImGui::Text("Time (ms)");
-		ImGui::TableSetColumnIndex(3);
-		ImGui::Text("Chain time (ms)");
-		ImGui::TableSetColumnIndex(4);
-		ImGui::Text("Time (/call)");
-		ImGui::TableSetColumnIndex(5);
-		ImGui::Text("Percent (total)");
-		ImGui::TableSetColumnIndex(6);
-		ImGui::Text("Name");
-
-
-		const auto & stat = assist::core::helper::AdvancedTimer::getLast();
-		double elapsed = 0;
-		std::string maxDepth("");
-		print(&stat, 0 ,stat.m_ellTotal/1000.0,elapsed,maxDepth);
-
-		ImGui::TableSetColumnWidth(0,std::max(ImGui::CalcTextSize(maxDepth.c_str()).x,ImGui::CalcTextSize("Level").x));
-		ImGui::TableSetColumnWidth(1,ImGui::CalcTextSize("Nb call").x);
-		ImGui::TableSetColumnWidth(2,ImGui::CalcTextSize("Time (ms)").x);
-		ImGui::TableSetColumnWidth(3,ImGui::CalcTextSize("Chain time (ms)").x);
-		ImGui::TableSetColumnWidth(4,ImGui::CalcTextSize("Time (/call)").x);
-		ImGui::TableSetColumnWidth(5,ImGui::CalcTextSize("Percent (total)").x);
-
-
-		ImGui::EndTable();
-		ImGui::Separator();
-
-		ImGui::BeginTable("TOTALS",4,ImGuiTableFlags_Resizable|ImGuiTableFlags_SizingStretchProp);
-		ImGui::TableHeadersRow();
-
-		ImGui::TableSetColumnIndex(0);
-		ImGui::Text("TOTAL TIME : %.2f",stat.m_ellTotal/1000.0);
-		ImGui::TableSetColumnIndex(1);
-		ImGui::Text("IDLE TIME : %.2f",stat.m_ellTotal/1000.0 - elapsed);
-		ImGui::TableSetColumnIndex(2);
-
-		ImGui::Text("PERCENT IDLE : %.2f",(1-elapsed/(stat.m_ellTotal/1000.0))*100);
-
-		ImGui::TableSetColumnIndex(3);
-		ImGuiIO& io = ImGui::GetIO();
-		ImGui::Text("FPS %f ",io.Framerate);
-		ImGui::EndTable();
-
-
-
-//        ImGui::BulletText("The Y-axis has been configured to auto-fit to only the data visible in X-axis range.");
-//        ImGui::BulletText("Zoom and pan the X-axis. Disable Stems to see a difference in fit.");
-//        ImGui::BulletText("If ImPlotAxisFlags_RangeFit is disabled, the axis will fit ALL data.");
-//        static ImPlotAxisFlags xflags = ImPlotAxisFlags_None;
-//        static ImPlotAxisFlags yflags = ImPlotAxisFlags_AutoFit|ImPlotAxisFlags_RangeFit;
-//        ImGui::TextUnformatted("X: "); ImGui::SameLine();
-//        ImGui::CheckboxFlags("ImPlotAxisFlags_AutoFit##X", (unsigned int*)&xflags, ImPlotAxisFlags_AutoFit); ImGui::SameLine();
-//        ImGui::CheckboxFlags("ImPlotAxisFlags_RangeFit##X", (unsigned int*)&xflags, ImPlotAxisFlags_RangeFit);
-//        ImGui::TextUnformatted("Y: "); ImGui::SameLine();
-//        ImGui::CheckboxFlags("ImPlotAxisFlags_AutoFit##Y", (unsigned int*)&yflags, ImPlotAxisFlags_AutoFit); ImGui::SameLine();
-//        ImGui::CheckboxFlags("ImPlotAxisFlags_RangeFit##Y", (unsigned int*)&yflags, ImPlotAxisFlags_RangeFit);
-
-
-        ImGui::Checkbox("AutoFit##X", &m_autofit);ImGui::SameLine();
-        ImGui::Checkbox("Timeline", &m_timeline);
-
-        if (ImPlot::BeginPlot("Timeline")) {
-            ImPlotAxisFlags xflags = ImPlotAxisFlags_NoLabel;
-
-            float y[2] = { 0.0f, 0.0f };
-
-            if (m_autofit) {
-                float autofit[2] = { 0.0f, freq };
-                xflags|=ImPlotAxisFlags_AutoFit;
-                ImPlot::PlotLine("",autofit,y,2);
-            }
-
-            ImPlot::SetupAxes("X","Y",xflags,ImPlotAxisFlags_AutoFit|ImPlotAxisFlags_NoTickMarks|ImPlotAxisFlags_NoGridLines|ImPlotAxisFlags_NoLabel);
-            ImPlot::SetupAxisLimitsConstraints(ImAxis_X1, 0, freq);
-            ImPlot::SetupLegend(ImPlotLocation_East, ImPlotLegendFlags_Outside|ImPlotLocation_South);
-
-            if (m_timeline) {
-                double ell;
-                if (update)
-                    ell = assist::core::helper::AdvancedTimer::getStat().m_time_since_start;
-                else
-                    ell = assist::core::helper::AdvancedTimer::getLast().m_time_since_start;
-
-                float timeline[2] = { 0.0f, ell };
-                ImPlot::PlotLine("Timeline",timeline,y,2);
-            }
-
-            if (update)
-                print_plot("root",&core::helper::AdvancedTimer::getStat(),0);
-            else
-                print_plot("root",&core::helper::AdvancedTimer::getLast(),0);
-
-            ImPlot::EndPlot();
-        }
+        draw_timeline(&stat);
+        draw_table(&stat);
 	}
 
     void print_plot(const char * name, const assist::core::helper::AdvancedTimer::TimeStat * stat, unsigned level) {
@@ -188,14 +90,21 @@ public:
         }
     }
 
-    void print(const assist::core::helper::AdvancedTimer::TimeStat * stat, unsigned level, double total, double& elapsed, std::string& maxDepth) {
+    void print(const assist::core::helper::AdvancedTimer::TimeStat * stat, unsigned level, double total, std::string& maxDepth) {
 //        auto last = assist::core::helper::AdvancedTimer::getLast();
+
+
 
 		for (auto it = stat->m_map.begin();it != stat->m_map.end();it++)
 		{
-			if (it->second->m_call)
-			{
-				double ell = it->second->m_ell / 1000.0;
+//            std::cout << it->first << " : " << it->second->m_start_end.size() << std::endl;
+
+            unsigned nbcall = it->second->m_start_end.size();
+
+            if (nbcall) {
+                double ell_in_ms = it->second->ellTotal();
+
+                double ell = ell_in_ms / (double) nbcall;
 
 				std::stringstream buffer;
 				for (unsigned i = 0; i < level; i++) buffer << "|";
@@ -208,28 +117,135 @@ public:
 				ImGui::Text("%s",buffer.str().c_str());
 				ImGui::TableSetColumnIndex(1);
 
-				ImGui::Text("%d", it->second->m_call);
+                ImGui::Text("%d", nbcall);
 				ImGui::TableSetColumnIndex(2);
 
-				elapsed += ell;
-				ImGui::Text("%0.2f", ell);
+                ImGui::Text("%0.2f", ell_in_ms);
 				ImGui::TableSetColumnIndex(3);
 
-				ImGui::Text("%0.2f", it->second->m_ellTotal / 1000.0);
-				ImGui::TableSetColumnIndex(4);
+                ImGui::Text("%0.2f", ell);
+                ImGui::TableSetColumnIndex(4);
+                ImGui::Text("%0.2f", (ell_in_ms / stat->ellTotal()) * 100.0 );
+
+                ImGui::TableSetColumnIndex(5);
+                ImGui::Text("%0.2f", (ell_in_ms / total) * 100.0 );
 
 
-				ImGui::Text("%0.2f", ell / ((double) it->second->m_call));
-				ImGui::TableSetColumnIndex(5);
+                ImGui::TableSetColumnIndex(6);
+                ImGui::Text("%s", it->first.c_str());
 
-				ImGui::Text("%0.2f", ell * 100.0 / total);
-				ImGui::TableSetColumnIndex(6);
-
-				ImGui::Text("%s", it->first.c_str());
-			}
-			print(it->second.get(), level+1, total,elapsed,maxDepth);
+            }
+            print(it->second.get(), level+1, total,maxDepth);
 		}
 	}
+
+    void inline draw_timeline(const assist::core::helper::AdvancedTimer::TimeStat * stat) {
+        //        ImGui::BulletText("The Y-axis has been configured to auto-fit to only the data visible in X-axis range.");
+        //        ImGui::BulletText("Zoom and pan the X-axis. Disable Stems to see a difference in fit.");
+        //        ImGui::BulletText("If ImPlotAxisFlags_RangeFit is disabled, the axis will fit ALL data.");
+        //        static ImPlotAxisFlags xflags = ImPlotAxisFlags_None;
+        //        static ImPlotAxisFlags yflags = ImPlotAxisFlags_AutoFit|ImPlotAxisFlags_RangeFit;
+        //        ImGui::TextUnformatted("X: "); ImGui::SameLine();
+        //        ImGui::CheckboxFlags("ImPlotAxisFlags_AutoFit##X", (unsigned int*)&xflags, ImPlotAxisFlags_AutoFit); ImGui::SameLine();
+        //        ImGui::CheckboxFlags("ImPlotAxisFlags_RangeFit##X", (unsigned int*)&xflags, ImPlotAxisFlags_RangeFit);
+        //        ImGui::TextUnformatted("Y: "); ImGui::SameLine();
+        //        ImGui::CheckboxFlags("ImPlotAxisFlags_AutoFit##Y", (unsigned int*)&yflags, ImPlotAxisFlags_AutoFit); ImGui::SameLine();
+        //        ImGui::CheckboxFlags("ImPlotAxisFlags_RangeFit##Y", (unsigned int*)&yflags, ImPlotAxisFlags_RangeFit);
+
+        double freq = assist::core::helper::AdvancedTimer::getFrequencyUpdate();
+
+        ImGui::Checkbox("AutoFit##X", &m_autofit);ImGui::SameLine();
+        ImGui::Checkbox("Timeline", &m_timeline);
+
+        if (ImPlot::BeginPlot("Timeline")) {
+            ImPlotAxisFlags xflags = ImPlotAxisFlags_NoLabel;
+
+            float y[2] = { 0.0f, 0.0f };
+
+            if (m_autofit) {
+                float autofit[2] = { 0.0f, freq };
+                xflags|=ImPlotAxisFlags_AutoFit;
+
+                ImPlot::PlotLine("",autofit,y,2);
+            }
+
+            ImPlot::SetupAxes("X","Y",xflags,ImPlotAxisFlags_AutoFit|ImPlotAxisFlags_NoTickMarks|ImPlotAxisFlags_NoGridLines|ImPlotAxisFlags_NoLabel|ImPlotAxisFlags_NoTickMarks);
+            ImPlot::SetupAxisLimitsConstraints(ImAxis_X1, 0, freq);
+            ImPlot::SetupLegend(ImPlotLocation_East, ImPlotLegendFlags_Outside|ImPlotLocation_South);
+
+            if (m_timeline) {
+                double ell = stat->ellTotal();
+                float timeline[2] = { 0.0f, ell };
+                ImPlot::PlotLine("Timeline",timeline,y,2);
+            }
+
+            for (auto it = stat->m_map.begin();it != stat->m_map.end();it++) {
+                print_plot(it->first.c_str(),it->second.get(),0);
+            }
+
+            ImPlot::EndPlot();
+        }
+    }
+
+    void inline draw_table(const assist::core::helper::AdvancedTimer::TimeStat * stat) {
+        ImGui::BeginTable(" ",7,ImGuiTableFlags_Resizable|ImGuiTableFlags_BordersInnerV|ImGuiTableFlags_BordersOuterV);
+        ImGui::TableHeadersRow();
+
+        ImGui::TableSetColumnIndex(0);
+        ImGui::Text("Level");
+        ImGui::TableSetColumnIndex(1);
+        ImGui::Text("Nb call");
+        ImGui::TableSetColumnIndex(2);
+        ImGui::Text("Time (total ms)");
+        ImGui::TableSetColumnIndex(3);
+        ImGui::Text("Time (/call)");
+        ImGui::TableSetColumnIndex(4);
+        ImGui::Text("Percent (parent)");
+        ImGui::TableSetColumnIndex(5);
+        ImGui::Text("Percent (total)");
+        ImGui::TableSetColumnIndex(6);
+        ImGui::Text("Name");
+
+
+
+//        std::cout << stat->ellTotal()  << std::endl;
+//		double elapsed = 0;
+        std::string maxDepth("");
+        print(stat, 0 ,stat->ellTotal() ,maxDepth);
+
+        ImGui::TableSetColumnWidth(0,std::max(ImGui::CalcTextSize(maxDepth.c_str()).x,ImGui::CalcTextSize("Level").x));
+        ImGui::TableSetColumnWidth(1,ImGui::CalcTextSize("Nb call").x);
+        ImGui::TableSetColumnWidth(2,ImGui::CalcTextSize("Time (total ms)").x);
+//        ImGui::TableSetColumnWidth(3,ImGui::CalcTextSize("Chain time (ms)").x);
+        ImGui::TableSetColumnWidth(3,ImGui::CalcTextSize("Time (/call)").x);
+        ImGui::TableSetColumnWidth(4,ImGui::CalcTextSize("Percent (parent)").x);
+        ImGui::TableSetColumnWidth(5,ImGui::CalcTextSize("Percent (total)").x);
+
+
+        ImGui::EndTable();
+        ImGui::Separator();
+
+        ImGui::BeginTable("TOTALS",4,ImGuiTableFlags_Resizable|ImGuiTableFlags_SizingStretchProp);
+        ImGui::TableHeadersRow();
+
+        double ell_in_ms = 0.0;
+        for (auto it = stat->m_map.begin();it != stat->m_map.end();it++) {
+            ell_in_ms += it->second->ellTotal();
+        }
+
+        ImGui::TableSetColumnIndex(0);
+        ImGui::Text("TOTAL TIME : %.2f",stat->ellTotal());
+        ImGui::TableSetColumnIndex(1);
+        ImGui::Text("IDLE TIME : %.2f",stat->ellTotal() - ell_in_ms);
+        ImGui::TableSetColumnIndex(2);
+
+        ImGui::Text("PERCENT IDLE : %.2f",(1.0 - (ell_in_ms/stat->ellTotal()))*100);
+
+        ImGui::TableSetColumnIndex(3);
+        ImGuiIO& io = ImGui::GetIO();
+        ImGui::Text("FPS %f ",io.Framerate);
+        ImGui::EndTable();
+    }
 
 private:
     bool m_autofit;
