@@ -24,9 +24,8 @@ class ShowStats: public BaseCustomGUI {
 public:
 
 	ShowStats()
-	{
-
-	}
+    : m_autofit(true)
+    , m_timeline(true) {}
 
     void draw(FlowView * fw) override {
 //        bool activated = assist::core::helper::AdvancedTimer::isActivated();
@@ -48,16 +47,20 @@ public:
 //		assist::core::helper::TimerScheduler* timeS = fw->getContext()->internalData().get_or_create<assist::core::helper::TimerScheduler>();
 //		timeS->startScheduler();
 
-//		if(ImGui::Checkbox("Print Log",&(timeS->d_printLog.beginEdit())))
-//			timeS->d_printLog.endEdit();
-
         ImGui::Text("Scheduler FPS = %d",core::helper::AdvancedTimer::getSchedulerFPS());
+
+
+
+        bool update = assist::core::helper::AdvancedTimer::isUpdated();
+        if (ImGui::Checkbox("Update",&update)) {
+            assist::core::helper::AdvancedTimer::setUpdate(update);
+        }
+
+        ImGui::SameLine();
 
         double freq = assist::core::helper::AdvancedTimer::getFrequencyUpdate();
         if (ImGui::InputDouble("Time integration (ms)",&freq))
             assist::core::helper::AdvancedTimer::setFrequencyUpdate(freq);
-
-//        ImGui::SameLine();
 
         if (freq == 0) return;
 
@@ -114,30 +117,52 @@ public:
 
 
 
-        ImGui::BulletText("The Y-axis has been configured to auto-fit to only the data visible in X-axis range.");
-        ImGui::BulletText("Zoom and pan the X-axis. Disable Stems to see a difference in fit.");
-        ImGui::BulletText("If ImPlotAxisFlags_RangeFit is disabled, the axis will fit ALL data.");
-        static ImPlotAxisFlags xflags = ImPlotAxisFlags_None;
-        static ImPlotAxisFlags yflags = ImPlotAxisFlags_AutoFit|ImPlotAxisFlags_RangeFit;
-        ImGui::TextUnformatted("X: "); ImGui::SameLine();
-        ImGui::CheckboxFlags("ImPlotAxisFlags_AutoFit##X", (unsigned int*)&xflags, ImPlotAxisFlags_AutoFit); ImGui::SameLine();
-        ImGui::CheckboxFlags("ImPlotAxisFlags_RangeFit##X", (unsigned int*)&xflags, ImPlotAxisFlags_RangeFit);
-        ImGui::TextUnformatted("Y: "); ImGui::SameLine();
-        ImGui::CheckboxFlags("ImPlotAxisFlags_AutoFit##Y", (unsigned int*)&yflags, ImPlotAxisFlags_AutoFit); ImGui::SameLine();
-        ImGui::CheckboxFlags("ImPlotAxisFlags_RangeFit##Y", (unsigned int*)&yflags, ImPlotAxisFlags_RangeFit);
+//        ImGui::BulletText("The Y-axis has been configured to auto-fit to only the data visible in X-axis range.");
+//        ImGui::BulletText("Zoom and pan the X-axis. Disable Stems to see a difference in fit.");
+//        ImGui::BulletText("If ImPlotAxisFlags_RangeFit is disabled, the axis will fit ALL data.");
+//        static ImPlotAxisFlags xflags = ImPlotAxisFlags_None;
+//        static ImPlotAxisFlags yflags = ImPlotAxisFlags_AutoFit|ImPlotAxisFlags_RangeFit;
+//        ImGui::TextUnformatted("X: "); ImGui::SameLine();
+//        ImGui::CheckboxFlags("ImPlotAxisFlags_AutoFit##X", (unsigned int*)&xflags, ImPlotAxisFlags_AutoFit); ImGui::SameLine();
+//        ImGui::CheckboxFlags("ImPlotAxisFlags_RangeFit##X", (unsigned int*)&xflags, ImPlotAxisFlags_RangeFit);
+//        ImGui::TextUnformatted("Y: "); ImGui::SameLine();
+//        ImGui::CheckboxFlags("ImPlotAxisFlags_AutoFit##Y", (unsigned int*)&yflags, ImPlotAxisFlags_AutoFit); ImGui::SameLine();
+//        ImGui::CheckboxFlags("ImPlotAxisFlags_RangeFit##Y", (unsigned int*)&yflags, ImPlotAxisFlags_RangeFit);
 
-//        static float y1[2] = { 1.0f, 1.0f };
-//        static float y1[2] = { 1.0f, 1.0f };
-//        static float y2[2] = { 2.0f, 2.0f };
 
-//        static float alpha = 1.0f;
-//        ImGui::DragFloat("Alpha",&alpha,0.01f,0,1);
+        ImGui::Checkbox("AutoFit##X", &m_autofit);ImGui::SameLine();
+        ImGui::Checkbox("Timeline", &m_timeline);
+
         if (ImPlot::BeginPlot("Timeline")) {
-            ImPlot::SetupAxes("X","Y",xflags|ImPlotAxisFlags_NoLabel,yflags|ImPlotAxisFlags_NoLabel|ImPlotAxisFlags_NoTickMarks|ImPlotAxisFlags_NoTickLabels);
-            ImPlot::SetupAxisLimitsConstraints(ImAxis_X1, 0, INFINITY);
-            ImPlot::SetupLegend(ImPlotLocation_East, ImPlotLegendFlags_Outside);
+            ImPlotAxisFlags xflags = ImPlotAxisFlags_NoLabel;
 
-            print_plot("root",&core::helper::AdvancedTimer::getStat(),0);
+            float y[2] = { 0.0f, 0.0f };
+
+            if (m_autofit) {
+                float autofit[2] = { 0.0f, freq };
+                xflags|=ImPlotAxisFlags_AutoFit;
+                ImPlot::PlotLine("",autofit,y,2);
+            }
+
+            ImPlot::SetupAxes("X","Y",xflags,ImPlotAxisFlags_AutoFit|ImPlotAxisFlags_NoTickMarks|ImPlotAxisFlags_NoGridLines|ImPlotAxisFlags_NoLabel);
+            ImPlot::SetupAxisLimitsConstraints(ImAxis_X1, 0, freq);
+            ImPlot::SetupLegend(ImPlotLocation_East, ImPlotLegendFlags_Outside|ImPlotLocation_South);
+
+            if (m_timeline) {
+                double ell;
+                if (update)
+                    ell = assist::core::helper::AdvancedTimer::getStat().m_time_since_start;
+                else
+                    ell = assist::core::helper::AdvancedTimer::getLast().m_time_since_start;
+
+                float timeline[2] = { 0.0f, ell };
+                ImPlot::PlotLine("Timeline",timeline,y,2);
+            }
+
+            if (update)
+                print_plot("root",&core::helper::AdvancedTimer::getStat(),0);
+            else
+                print_plot("root",&core::helper::AdvancedTimer::getLast(),0);
 
             ImPlot::EndPlot();
         }
@@ -159,7 +184,7 @@ public:
         }
 
         for (auto it = stat->m_map.begin();it != stat->m_map.end();it++) {
-            print_plot(it->first.c_str(), it->second.get(), level+1);
+            print_plot(it->first.c_str(), it->second.get(), level);
         }
     }
 
@@ -205,6 +230,10 @@ public:
 			print(it->second.get(), level+1, total,elapsed,maxDepth);
 		}
 	}
+
+private:
+    bool m_autofit;
+    bool m_timeline;
 };
 
 }
