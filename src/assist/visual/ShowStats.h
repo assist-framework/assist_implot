@@ -151,7 +151,7 @@ public:
             float y[2] = { 0.0f, 0.0f };
 
             if (m_autofit) {
-                float autofit[2] = { 0.0f, freq };
+                float autofit[2] = { 0.0f, (float) freq };
                 xflags|=ImPlotAxisFlags_AutoFit;
 
                 ImPlot::PlotLine("",autofit,y,2);
@@ -163,7 +163,7 @@ public:
 
             if (m_timeline) {
                 double ell = stat->ellTotal();
-                float timeline[2] = { 0.0f, ell };
+                float timeline[2] = { 0.0f, (float) ell };
                 ImPlot::PlotLine("Timeline",timeline,y,2);
             }
 
