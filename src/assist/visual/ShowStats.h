@@ -16,6 +16,7 @@
 #include <assist/core/helper/AdvancedTimer.h>
 #include <assist/core/helper/Scheduler.h>
 #include <implot.h>
+#include <assist/core/type/vector.h>
 
 namespace assist::visual {
 
@@ -23,12 +24,15 @@ class ShowStats: public BaseCustomGUI {
 
 public:
 
+    Params<std::set<std::string> > d_filer;
+
 	ShowStats()
     : m_autofit(true)
     , m_timeline(true)
     , m_show_prev(false)
     , m_draw_graph(true)
-    , m_draw_filter(false) {}
+    , m_draw_filter(false)
+    , d_filer(initParams(&d_filer,"filer","List of filter")) {}
 
     void draw(FlowView * /*fw*/) override {
         ImGui::Text("Scheduler FPS = %d",core::helper::AdvancedTimer::getSchedulerFPS());
@@ -91,13 +95,48 @@ public:
         draw_table(stat);
 
         if (m_draw_filter) {
+            if (!ImGui::Begin("Filter", &m_draw_filter)) {
+                ImGui::End();
+                return;
+            }
+
+            ImGui::BeginTable(" ",2,ImGuiTableFlags_BordersInnerV|ImGuiTableFlags_BordersOuterV);
+            ImGui::TableHeadersRow();
+
+            ImGui::TableSetColumnIndex(0);
+            ImGui::Text("Timer");
+            ImGui::TableSetColumnIndex(1);
+            ImGui::Text("Filter");
+
+            ImGui::TableNextColumn();
+
+            ImGui::TableSetColumnIndex(0);
             draw_filter(stat);
+
+            ImGui::TableSetColumnIndex(1);
+            std::set<std::string> toerase;
+
+
+            for (auto it = d_filer.getValue().cbegin();it != d_filer.getValue().cend();it++) {
+                if (ImGui::Button((*it).c_str())) {
+                    toerase.insert(*it);
+                }
+            }
+
+            for (auto it = toerase.cbegin();it != toerase.cend();it++) {
+                d_filer.beginEdit().erase(*it);
+                d_filer.endEdit();
+            }
+
+            ImGui::EndTable();
+
+            ImGui::End();
         }
 	}
 
     void print_plot(const char * name, const assist::core::helper::AdvancedTimer::TimeStat * stat, unsigned level) {
-        auto it_filter = m_filter.find(name);
-        if (it_filter==m_filter.cend()) {
+        auto it_filter = d_filer.getValue().find(name);
+        if (it_filter==d_filer.getValue().cend()) {
             const float width=0.4;
             float level_up[2] = { level+width , level+width};
             float level_down[2] = { level-width , level-width};
@@ -113,48 +152,18 @@ public:
         }
     }
 
+
     void inline draw_filter(const assist::core::helper::AdvancedTimer::TimeStat * stat) {
-        if (!ImGui::Begin("Filter", &m_draw_filter)) {
-            ImGui::End();
-            return;
-        }
-
-        ImGui::BeginTable(" ",2,ImGuiTableFlags_BordersInnerV|ImGuiTableFlags_BordersOuterV);
-        ImGui::TableHeadersRow();
-
-        ImGui::TableSetColumnIndex(0);
-        ImGui::Text("Timer");
-        ImGui::TableSetColumnIndex(1);
-        ImGui::Text("Filter");
-
-        ImGui::TableNextColumn();
-        ImGui::TableSetColumnIndex(0);
-
-
         for (auto it = stat->m_map.cbegin();it != stat->m_map.cend();it++) {
-            auto it_filter = m_filter.find(it->first);
-            if (it_filter!=m_filter.cend()) continue;
-
-            if (ImGui::Button(it->first.c_str())) {
-                m_filter.insert(it->first);
+            auto it_filter = d_filer.getValue().find(it->first);
+            if (it_filter==d_filer.getValue().cend()) {
+                if (ImGui::Button(it->first.c_str())) {
+                    d_filer.beginEdit().insert(it->first);
+                    d_filer.endEdit();
+                }
             }
+            draw_filter(it->second.get());
         }
-
-        ImGui::TableSetColumnIndex(1);
-        std::set<std::string> toerase;
-        for (auto it = m_filter.cbegin();it != m_filter.cend();it++) {
-            if (ImGui::Button((*it).c_str())) {
-                toerase.insert(*it);
-            }
-        }
-
-        for (auto it = toerase.cbegin();it != toerase.cend();it++) {
-            m_filter.erase(*it);
-        }
-
-        ImGui::EndTable();
-
-        ImGui::End();
     }
 
     void print(const assist::core::helper::AdvancedTimer::TimeStat * stat, unsigned level, double total, std::string& maxDepth) {
@@ -163,8 +172,8 @@ public:
 		for (auto it = stat->m_map.begin();it != stat->m_map.end();it++)
 		{
 //            std::cout << it->first << " : " << it->second->m_start_end.size() << std::endl;
-            auto it_filter = m_filter.find(it->first);
-            if (it_filter==m_filter.cend()) {
+            auto it_filter = d_filer.getValue().find(it->first);
+            if (it_filter==d_filer.getValue().cend()) {
                 unsigned nbcall = it->second->m_start_end.size();
 
                 if (nbcall) {
@@ -327,7 +336,7 @@ private:
     bool m_show_prev;
     bool m_draw_graph;
     bool m_draw_filter;
-    std::set<std::string> m_filter;
+
 };
 
 }
