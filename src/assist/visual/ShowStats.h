@@ -27,10 +27,13 @@ public:
     : m_autofit(true)
     , m_timeline(true)
     , m_show_prev(false)
-    , m_draw_graph(true) {}
+    , m_draw_graph(true)
+    , m_draw_filter(false) {}
 
     void draw(FlowView * /*fw*/) override {
         ImGui::Text("Scheduler FPS = %d",core::helper::AdvancedTimer::getSchedulerFPS());
+
+//        ImGui::SameLine();
 
         ImGui::Checkbox("Show graph",&m_draw_graph);
         ImGui::SameLine();
@@ -59,15 +62,26 @@ public:
         ImGui::SameLine();
 
         double freq = assist::core::helper::AdvancedTimer::getFrequencyUpdate();
+
+//        ImGui::PushID(&(m_data->beginEdit()[i][j]));
+        ImGui::PushItemWidth(80);
         if (ImGui::InputDouble("Time integration (ms)",&freq))
             assist::core::helper::AdvancedTimer::setFrequencyUpdate(freq);
+//        ImGui::PushID(&(m_data->beginEdit()[i][j]));
+        ImGui::PopItemWidth();
 
         if (freq == 0) return;
+
+        ImGui::SameLine();
+        if (ImGui::Button("Filter")) {
+            m_draw_filter=!m_draw_filter;
+        }
 
         const core::helper::AdvancedTimer::TimeStat * stat;
         if (m_show_prev) stat = &assist::core::helper::AdvancedTimer::getLast();
         else if (update) stat = &assist::core::helper::AdvancedTimer::getStat();
         else stat = &assist::core::helper::AdvancedTimer::getLast();
+
 
         if (m_draw_graph) {
             draw_timeline(stat);
@@ -75,16 +89,23 @@ public:
         }
 
         draw_table(stat);
+
+        if (m_draw_filter) {
+            draw_filter(stat);
+        }
 	}
 
     void print_plot(const char * name, const assist::core::helper::AdvancedTimer::TimeStat * stat, unsigned level) {
-        const float width=0.4;
-        float level_up[2] = { level+width , level+width};
-        float level_down[2] = { level-width , level-width};
+        auto it_filter = m_filter.find(name);
+        if (it_filter==m_filter.cend()) {
+            const float width=0.4;
+            float level_up[2] = { level+width , level+width};
+            float level_down[2] = { level-width , level-width};
 
-        for (unsigned i=0;i<stat->m_start_end.size();i++) {
-            float * data = (float*) &stat->m_start_end[i];
-            ImPlot::PlotShaded(name,data,level_up,level_down,2);
+            for (unsigned i=0;i<stat->m_start_end.size();i++) {
+                float * data = (float*) &stat->m_start_end[i];
+                ImPlot::PlotShaded(name,data,level_up,level_down,2);
+            }
         }
 
         for (auto it = stat->m_map.begin();it != stat->m_map.end();it++) {
@@ -92,54 +113,98 @@ public:
         }
     }
 
+    void inline draw_filter(const assist::core::helper::AdvancedTimer::TimeStat * stat) {
+        if (!ImGui::Begin("Filter", &m_draw_filter)) {
+            ImGui::End();
+            return;
+        }
+
+        ImGui::BeginTable(" ",2,ImGuiTableFlags_BordersInnerV|ImGuiTableFlags_BordersOuterV);
+        ImGui::TableHeadersRow();
+
+        ImGui::TableSetColumnIndex(0);
+        ImGui::Text("Timer");
+        ImGui::TableSetColumnIndex(1);
+        ImGui::Text("Filter");
+
+        ImGui::TableNextColumn();
+        ImGui::TableSetColumnIndex(0);
+
+
+        for (auto it = stat->m_map.cbegin();it != stat->m_map.cend();it++) {
+            auto it_filter = m_filter.find(it->first);
+            if (it_filter!=m_filter.cend()) continue;
+
+            if (ImGui::Button(it->first.c_str())) {
+                m_filter.insert(it->first);
+            }
+        }
+
+        ImGui::TableSetColumnIndex(1);
+        std::set<std::string> toerase;
+        for (auto it = m_filter.cbegin();it != m_filter.cend();it++) {
+            if (ImGui::Button((*it).c_str())) {
+                toerase.insert(*it);
+            }
+        }
+
+        for (auto it = toerase.cbegin();it != toerase.cend();it++) {
+            m_filter.erase(*it);
+        }
+
+        ImGui::EndTable();
+
+        ImGui::End();
+    }
+
     void print(const assist::core::helper::AdvancedTimer::TimeStat * stat, unsigned level, double total, std::string& maxDepth) {
 //        auto last = assist::core::helper::AdvancedTimer::getLast();
-
-
 
 		for (auto it = stat->m_map.begin();it != stat->m_map.end();it++)
 		{
 //            std::cout << it->first << " : " << it->second->m_start_end.size() << std::endl;
+            auto it_filter = m_filter.find(it->first);
+            if (it_filter==m_filter.cend()) {
+                unsigned nbcall = it->second->m_start_end.size();
 
-            unsigned nbcall = it->second->m_start_end.size();
+                if (nbcall) {
+                    double ell_in_ms = it->second->ellTotal();
 
-            if (nbcall) {
-                double ell_in_ms = it->second->ellTotal();
+                    double ell = ell_in_ms / (double) nbcall;
+                    double max = it->second->max();
 
-                double ell = ell_in_ms / (double) nbcall;
-                double max = it->second->max();
+                    std::stringstream buffer;
+                    for (unsigned i = 0; i < level; i++) buffer << "|";
+                    buffer<<level;
 
-				std::stringstream buffer;
-				for (unsigned i = 0; i < level; i++) buffer << "|";
-				buffer<<level;
+                    if(ImGui::CalcTextSize(maxDepth.c_str()).x<ImGui::CalcTextSize(buffer.str().c_str()).x)
+                        maxDepth = buffer.str();
+                    ImGui::TableNextColumn();
+                    ImGui::TableSetColumnIndex(0);
+                    ImGui::Text("%s",buffer.str().c_str());
+                    ImGui::TableSetColumnIndex(1);
 
-				if(ImGui::CalcTextSize(maxDepth.c_str()).x<ImGui::CalcTextSize(buffer.str().c_str()).x)
-					maxDepth = buffer.str();
-				ImGui::TableNextColumn();
-				ImGui::TableSetColumnIndex(0);
-				ImGui::Text("%s",buffer.str().c_str());
-				ImGui::TableSetColumnIndex(1);
+                    ImGui::Text("%d", nbcall);
+                    ImGui::TableSetColumnIndex(2);
 
-                ImGui::Text("%d", nbcall);
-				ImGui::TableSetColumnIndex(2);
+                    ImGui::Text("%0.2f", ell_in_ms);
+                    ImGui::TableSetColumnIndex(3);
 
-                ImGui::Text("%0.2f", ell_in_ms);
-				ImGui::TableSetColumnIndex(3);
+                    ImGui::Text("%0.2f", ell);
+                    ImGui::TableSetColumnIndex(4);
 
-                ImGui::Text("%0.2f", ell);
-                ImGui::TableSetColumnIndex(4);
+                    ImGui::Text("%0.2f", max);
+                    ImGui::TableSetColumnIndex(5);
+                    ImGui::Text("%0.2f", (ell_in_ms / stat->ellTotal()) * 100.0 );
 
-                ImGui::Text("%0.2f", max);
-                ImGui::TableSetColumnIndex(5);
-                ImGui::Text("%0.2f", (ell_in_ms / stat->ellTotal()) * 100.0 );
-
-                ImGui::TableSetColumnIndex(6);
-                ImGui::Text("%0.2f", (ell_in_ms / total) * 100.0 );
+                    ImGui::TableSetColumnIndex(6);
+                    ImGui::Text("%0.2f", (ell_in_ms / total) * 100.0 );
 
 
-                ImGui::TableSetColumnIndex(7);
-                ImGui::Text("%s", it->first.c_str());
+                    ImGui::TableSetColumnIndex(7);
+                    ImGui::Text("%s", it->first.c_str());
 
+                }
             }
             print(it->second.get(), level+1, total,maxDepth);
 		}
@@ -177,7 +242,7 @@ public:
 
             ImPlot::SetupAxes("X","Y",xflags,ImPlotAxisFlags_AutoFit|ImPlotAxisFlags_NoTickMarks|ImPlotAxisFlags_NoGridLines|ImPlotAxisFlags_NoLabel|ImPlotAxisFlags_NoTickLabels);
             ImPlot::SetupAxisLimitsConstraints(ImAxis_X1, 0, freq);
-            ImPlot::SetupLegend(ImPlotLocation_East, ImPlotLegendFlags_Outside|ImPlotLocation_South);
+//            ImPlot::SetupLegend(ImPlotLocation_East, ImPlotLegendFlags_NoButtons);
 
             if (m_timeline) {
                 double ell = stat->ellTotal();
@@ -194,7 +259,7 @@ public:
     }
 
     void inline draw_table(const assist::core::helper::AdvancedTimer::TimeStat * stat) {
-        ImGui::BeginTable(" ",8,ImGuiTableFlags_Resizable|ImGuiTableFlags_BordersInnerV|ImGuiTableFlags_BordersOuterV);
+        ImGui::BeginTable(" ",8,ImGuiTableFlags_BordersInnerV|ImGuiTableFlags_BordersOuterV);
         ImGui::TableHeadersRow();
 
         ImGui::TableSetColumnIndex(0);
@@ -261,6 +326,8 @@ private:
     bool m_timeline;
     bool m_show_prev;
     bool m_draw_graph;
+    bool m_draw_filter;
+    std::set<std::string> m_filter;
 };
 
 }
