@@ -26,10 +26,14 @@ public:
 	ShowStats()
     : m_autofit(true)
     , m_timeline(true)
-    , m_show_prev(false) {}
+    , m_show_prev(false)
+    , m_draw_graph(true) {}
 
     void draw(FlowView * /*fw*/) override {
         ImGui::Text("Scheduler FPS = %d",core::helper::AdvancedTimer::getSchedulerFPS());
+
+        ImGui::Checkbox("Show graph",&m_draw_graph);
+        ImGui::SameLine();
 
         ImGui::Checkbox("Show Previous",&m_show_prev);
 
@@ -41,8 +45,15 @@ public:
             if (ImGui::Checkbox("Update",&update)) {
                 assist::core::helper::AdvancedTimer::setUpdate(update);
             }
-        } else if (!assist::core::helper::AdvancedTimer::isUpdated()) {
-            assist::core::helper::AdvancedTimer::setUpdate(true);
+        } else {
+            if (!assist::core::helper::AdvancedTimer::isUpdated())
+                assist::core::helper::AdvancedTimer::setUpdate(true);
+
+            update = assist::core::helper::AdvancedTimer::isUpdatedPrevious();
+            ImGui::SameLine();
+            if (ImGui::Checkbox("Update",&update)) {
+                assist::core::helper::AdvancedTimer::setUpdatePrevious(update);
+            }
         }
 
         ImGui::SameLine();
@@ -58,8 +69,11 @@ public:
         else if (update) stat = &assist::core::helper::AdvancedTimer::getStat();
         else stat = &assist::core::helper::AdvancedTimer::getLast();
 
-        draw_timeline(stat);
-        ImGui::Separator();
+        if (m_draw_graph) {
+            draw_timeline(stat);
+            ImGui::Separator();
+        }
+
         draw_table(stat);
 	}
 
@@ -93,6 +107,7 @@ public:
                 double ell_in_ms = it->second->ellTotal();
 
                 double ell = ell_in_ms / (double) nbcall;
+                double max = it->second->max();
 
 				std::stringstream buffer;
 				for (unsigned i = 0; i < level; i++) buffer << "|";
@@ -113,13 +128,16 @@ public:
 
                 ImGui::Text("%0.2f", ell);
                 ImGui::TableSetColumnIndex(4);
+
+                ImGui::Text("%0.2f", max);
+                ImGui::TableSetColumnIndex(5);
                 ImGui::Text("%0.2f", (ell_in_ms / stat->ellTotal()) * 100.0 );
 
-                ImGui::TableSetColumnIndex(5);
+                ImGui::TableSetColumnIndex(6);
                 ImGui::Text("%0.2f", (ell_in_ms / total) * 100.0 );
 
 
-                ImGui::TableSetColumnIndex(6);
+                ImGui::TableSetColumnIndex(7);
                 ImGui::Text("%s", it->first.c_str());
 
             }
@@ -176,7 +194,7 @@ public:
     }
 
     void inline draw_table(const assist::core::helper::AdvancedTimer::TimeStat * stat) {
-        ImGui::BeginTable(" ",7,ImGuiTableFlags_Resizable|ImGuiTableFlags_BordersInnerV|ImGuiTableFlags_BordersOuterV);
+        ImGui::BeginTable(" ",8,ImGuiTableFlags_Resizable|ImGuiTableFlags_BordersInnerV|ImGuiTableFlags_BordersOuterV);
         ImGui::TableHeadersRow();
 
         ImGui::TableSetColumnIndex(0);
@@ -188,10 +206,12 @@ public:
         ImGui::TableSetColumnIndex(3);
         ImGui::Text("Time (/call)");
         ImGui::TableSetColumnIndex(4);
-        ImGui::Text("Percent (parent)");
+        ImGui::Text("Max (ms)");
         ImGui::TableSetColumnIndex(5);
-        ImGui::Text("Percent (total)");
+        ImGui::Text("Percent (parent)");
         ImGui::TableSetColumnIndex(6);
+        ImGui::Text("Percent (total)");
+        ImGui::TableSetColumnIndex(7);
         ImGui::Text("Name");
 
 
@@ -206,8 +226,9 @@ public:
         ImGui::TableSetColumnWidth(2,ImGui::CalcTextSize("Time (total ms)").x);
 //        ImGui::TableSetColumnWidth(3,ImGui::CalcTextSize("Chain time (ms)").x);
         ImGui::TableSetColumnWidth(3,ImGui::CalcTextSize("Time (/call)").x);
-        ImGui::TableSetColumnWidth(4,ImGui::CalcTextSize("Percent (parent)").x);
-        ImGui::TableSetColumnWidth(5,ImGui::CalcTextSize("Percent (total)").x);
+        ImGui::TableSetColumnWidth(4,ImGui::CalcTextSize("Max (ms)").x);
+        ImGui::TableSetColumnWidth(5,ImGui::CalcTextSize("Percent (parent)").x);
+        ImGui::TableSetColumnWidth(6,ImGui::CalcTextSize("Percent (total)").x);
 
 
         ImGui::EndTable();
@@ -239,6 +260,7 @@ private:
     bool m_autofit;
     bool m_timeline;
     bool m_show_prev;
+    bool m_draw_graph;
 };
 
 }
