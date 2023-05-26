@@ -39,32 +39,18 @@ public:
 
 //        ImGui::SameLine();
 
-        ImGui::Checkbox("Show graph",&m_draw_graph);
-        ImGui::SameLine();
-
-        ImGui::Checkbox("Show Previous",&m_show_prev);
-
-        bool update = true;
-
-        if ( ! m_show_prev) {
-            ImGui::SameLine();
-            update = assist::core::helper::AdvancedTimer::isUpdated();
-            if (ImGui::Checkbox("Update",&update)) {
-                assist::core::helper::AdvancedTimer::setUpdate(update);
-            }
-        } else {
-            if (!assist::core::helper::AdvancedTimer::isUpdated())
-                assist::core::helper::AdvancedTimer::setUpdate(true);
-
-            update = assist::core::helper::AdvancedTimer::isUpdatedPrevious();
-            ImGui::SameLine();
-            if (ImGui::Checkbox("Update",&update)) {
-                assist::core::helper::AdvancedTimer::setUpdatePrevious(update);
-            }
+        bool activate = assist::core::helper::AdvancedTimer::isActivated();
+        if (ImGui::Checkbox("Activate",&activate)) {
+            assist::core::helper::AdvancedTimer::setActivate(activate);
         }
 
         ImGui::SameLine();
+        ImGui::Checkbox("Show graph",&m_draw_graph);
 
+        ImGui::SameLine();
+        ImGui::Checkbox("Show Previous",&m_show_prev);
+
+        ImGui::SameLine();
         double freq = assist::core::helper::AdvancedTimer::getFrequencyUpdate();
 
 //        ImGui::PushID(&(m_data->beginEdit()[i][j]));
@@ -83,8 +69,7 @@ public:
 
         const core::helper::AdvancedTimer::TimeStat * stat;
         if (m_show_prev) stat = &assist::core::helper::AdvancedTimer::getLast();
-        else if (update) stat = &assist::core::helper::AdvancedTimer::getStat();
-        else stat = &assist::core::helper::AdvancedTimer::getLast();
+        else stat = &assist::core::helper::AdvancedTimer::getStat();
 
 
         if (m_draw_graph) {
