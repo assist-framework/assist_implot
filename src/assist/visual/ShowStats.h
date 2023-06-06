@@ -117,6 +117,15 @@ public:
 
             ImGui::End();
         }
+
+        ImGui::Separator();
+
+        const std::map<std::string, assist::core::helper::AdvancedTimer::ValStat::SPtr > * val;
+        if (m_show_prev) val = &assist::core::helper::AdvancedTimer::getLastValStat();
+        else val = &assist::core::helper::AdvancedTimer::getValStat();
+
+        draw_table_Val(val);
+
 	}
 
     void print_plot(const char * name, const assist::core::helper::AdvancedTimer::TimeStat * stat, unsigned level) {
@@ -313,6 +322,54 @@ public:
         ImGuiIO& io = ImGui::GetIO();
         ImGui::Text("Gui FPS %f ",io.Framerate);
         ImGui::EndTable();
+    }
+
+    void inline draw_table_Val(const std::map<std::string, assist::core::helper::AdvancedTimer::ValStat::SPtr > * val) {
+        ImGui::BeginTable(" ",4,ImGuiTableFlags_BordersInnerV|ImGuiTableFlags_BordersOuterV);
+        ImGui::TableHeadersRow();
+
+        ImGui::TableSetColumnIndex(0);
+        ImGui::Text("    Min    ");
+        ImGui::TableSetColumnIndex(1);
+        ImGui::Text("    Max    ");
+        ImGui::TableSetColumnIndex(2);
+        ImGui::Text("    Mean    ");
+        ImGui::TableSetColumnIndex(3);
+        ImGui::Text("    Name    ");
+
+        printVal(val);
+
+        ImGui::TableSetColumnWidth(0,ImGui::CalcTextSize("    Min    ").x);
+        ImGui::TableSetColumnWidth(1,ImGui::CalcTextSize("    Max    ").x);
+        ImGui::TableSetColumnWidth(2,ImGui::CalcTextSize("    Mean    ").x);
+        ImGui::TableSetColumnWidth(3,ImGui::CalcTextSize("    Name    ").x);
+
+
+        ImGui::EndTable();
+    }
+
+    void printVal(const std::map<std::string, assist::core::helper::AdvancedTimer::ValStat::SPtr > * val) {
+        assist::core::helper::AdvancedTimer::ValStat::SPtr valStat;
+
+        for (auto it = val->begin();it != val->end();it++) {
+            valStat = it->second;
+
+            ImGui::TableNextColumn();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::Text("%f",valStat->m_min);
+
+            ImGui::TableSetColumnIndex(1);
+            ImGui::Text("%f", valStat->m_max);
+
+            ImGui::TableSetColumnIndex(2);
+            double mean;
+            if (valStat->m_num != 0) mean = valStat->m_vtotal/valStat->m_num;
+            else mean = -1.0;
+            ImGui::Text("%f", mean);
+
+            ImGui::TableSetColumnIndex(3);
+            ImGui::Text("%s", it->first.c_str());
+        }
     }
 
 private:
