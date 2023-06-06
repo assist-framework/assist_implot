@@ -6,6 +6,7 @@
 #include <map>
 #include <algorithm>
 #include <utility>
+#include <cmath>
 
 #include <assist/core/model/Base.h>
 
@@ -36,6 +37,8 @@ public:
 
     void draw(FlowView * /*fw*/) override {
         ImGui::Text("Scheduler FPS = %d",core::helper::AdvancedTimer::getSchedulerFPS());
+        ImGui::SameLine();
+        ImGui::Text("  |  Completed timelines = %d",core::helper::AdvancedTimer::getCounter());
 
 //        ImGui::SameLine();
 
@@ -325,7 +328,7 @@ public:
     }
 
     void inline draw_table_Val(const std::map<std::string, assist::core::helper::AdvancedTimer::ValStat::SPtr > * val) {
-        ImGui::BeginTable(" ",4,ImGuiTableFlags_BordersInnerV|ImGuiTableFlags_BordersOuterV);
+        ImGui::BeginTable(" ",5,ImGuiTableFlags_BordersInnerV|ImGuiTableFlags_BordersOuterV);
         ImGui::TableHeadersRow();
 
         ImGui::TableSetColumnIndex(0);
@@ -335,6 +338,8 @@ public:
         ImGui::TableSetColumnIndex(2);
         ImGui::Text("    Mean    ");
         ImGui::TableSetColumnIndex(3);
+        ImGui::Text("    Dev    ");
+        ImGui::TableSetColumnIndex(4);
         ImGui::Text("    Name    ");
 
         printVal(val);
@@ -342,6 +347,7 @@ public:
         ImGui::TableSetColumnWidth(0,ImGui::CalcTextSize("    Min    ").x);
         ImGui::TableSetColumnWidth(1,ImGui::CalcTextSize("    Max    ").x);
         ImGui::TableSetColumnWidth(2,ImGui::CalcTextSize("    Mean    ").x);
+        ImGui::TableSetColumnWidth(3,ImGui::CalcTextSize("    Dev    ").x);
         ImGui::TableSetColumnWidth(3,ImGui::CalcTextSize("    Name    ").x);
 
 
@@ -353,6 +359,8 @@ public:
 
         for (auto it = val->begin();it != val->end();it++) {
             valStat = it->second;
+
+            if (valStat->m_num == 0) continue;
 
             ImGui::TableNextColumn();
             ImGui::TableSetColumnIndex(0);
@@ -368,6 +376,9 @@ public:
             ImGui::Text("%f", mean);
 
             ImGui::TableSetColumnIndex(3);
+            ImGui::Text("%f", sqrt(valStat->m_vtotal2/valStat->m_num - mean*mean));
+
+            ImGui::TableSetColumnIndex(4);
             ImGui::Text("%s", it->first.c_str());
         }
     }
