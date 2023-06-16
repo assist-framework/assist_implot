@@ -28,12 +28,12 @@ public:
     Params<std::set<std::string> > d_filer;
 
 	ShowStats()
-    : m_autofit(true)
+    : d_filer(initParams(&d_filer,"filer","List of filter"))
+    , m_autofit(true)
     , m_timeline(true)
     , m_show_prev(false)
     , m_draw_graph(true)
-    , m_draw_filter(false)
-    , d_filer(initParams(&d_filer,"filer","List of filter")) {}
+    , m_draw_filter(false) {}
 
     void draw(FlowView * /*fw*/) override {
         ImGui::Text("Scheduler FPS = %d",core::helper::AdvancedTimer::getSchedulerFPS());
