@@ -9,8 +9,6 @@
 #include <cmath>
 
 #include <assist/core/model/Base.h>
-
-#include <assist/core/visual/FlowView.h>
 #include <assist/core/visual/custom_gui/BaseCustomGUI.h>
 #include <assist/core/visual/widget/WidgetFactory.h>
 #include <assist/core/helper/BackTrace.h>
@@ -35,7 +33,7 @@ public:
     , m_draw_graph(true)
     , m_draw_filter(false) {}
 
-    void draw(FlowView * /*fw*/) override {
+    void draw() override {
         ImGui::Text("Scheduler FPS = %d",core::helper::AdvancedTimer::getSchedulerFPS());
         ImGui::SameLine();
         ImGui::Text("  |  Completed timelines = %d",core::helper::AdvancedTimer::getCounter());
