@@ -26,7 +26,7 @@ target_link_libraries(${PROJECT_NAME}
                       assist_core
                       assist_imgui
                       implot
-                      )
+)
 
                       
 create_package()

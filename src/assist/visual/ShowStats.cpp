@@ -1,5 +1,5 @@
 #include <assist/visual/ShowStats.h>
-#include <assist/core/visual/custom_gui/CustomGUIFactory.h>
+#include <assist/visual/custom_gui/CustomGUIFactory.h>
 
 namespace assist::visual {
 
