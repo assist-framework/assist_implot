@@ -19,31 +19,269 @@
 
 namespace assist::visual {
 
+
+
+//class TimeStat {
+//public:
+
+//    typedef struct {
+//        float start;
+//        float end;
+//        inline float ell() const { return end-start; }
+//    } Start_End;
+
+//    TimeStat()
+//    : m_parent(this)
+////        , m_call(0)
+////        , m_ell(0)
+////        , m_ellTotal(0)
+//    {}
+
+//    TimeStat(TimeStat * parent)
+//    : m_parent(parent)
+////        , m_call(0)
+////        , m_ell(0)
+////        , m_ellTotal(0)
+//    {}
+
+//    TimeStat * start() {
+//        m_start = getTime();
+////            m_call++;
+//        return this;
+//    }
+
+//    void stop() { //one more call
+//        long ell = std::chrono::duration_cast<std::chrono::microseconds>(getTime() - m_start).count();
+
+////            m_ell += ell;
+////			m_ellTotal += ell;
+
+//        Start_End data;
+////            data.start = std::chrono::duration_cast<std::chrono::microseconds>(m_start - AdvancedTimer::getStat().m_start).count();
+//        data.end = data.start+ell;
+//        data.start*=1.0/1000.0;
+//        data.end*=1.0/1000.0;
+//        m_start_end.push_back(data);
+//        m_ell_total += data.end-data.start;
+//        m_max = std::max(data.end-data.start,m_max);
+////            return ell;
+//    }
+
+//    void clear() {
+////            m_ell = 0;
+////            m_call = 0;
+////            m_ellTotal = 0;
+//        m_start_end.clear();
+//        m_ell_total = 0.0;
+//        m_max = 0.0;
+
+//        for (auto it=m_map.begin();it!=m_map.end();it++) {
+//            it->second->clear();
+//        }
+//    }
+
+//    TimeStat& operator=(const TimeStat& input)
+//    {
+//        m_map = input.m_map;
+//        m_parent = input.m_parent;
+//        m_start = input.m_start;
+//        m_start_end = input.m_start_end;
+//        m_ell_total = input.m_ell_total;
+//        m_max = input.m_max;
+////            m_time_since_start  = input.m_time_since_start;
+//        return *this;
+//    }
+
+//    void printHeader(unsigned maxLevel,int additionalTabs) const;
+
+//    void print(unsigned level, double total,unsigned maxLevel, double& elapsed, int additionalTabs) const;
+
+//    unsigned getMaxLevel(unsigned level) const;
+
+
+//    TimeStat * beginStep(const std::string & name){
+//        std::map<std::string,TimeStat::SPtr>::iterator it = this->m_map.find(name);
+
+//        if (it == m_map.cend()) {
+//            m_map[name] = TimeStat::SPtr(new TimeStat(this));
+//            return m_map[name]->start();
+//        } else return it->second->start();
+//    }
+
+//    TimeStat * endStep(const std::string & name) {
+//        if (this->m_parent == NULL) return NULL;
+
+//        std::map<std::string,TimeStat::SPtr>::iterator it = m_parent->m_map.find(name);
+
+//        if (it != m_parent->m_map.cend()) {
+//            it->second->stop();
+//            return m_parent;
+//        } else {
+//            std::cout << "ERROR you didn't open the timer " << name << std::endl;
+//            return this;
+//        }
+
+//    }
+
+//    float ellTotal() const {
+//        if (m_parent==this)
+//            return m_time_since_start;
+
+////            double ellTotal = 0.0;
+////            for (unsigned i=0;i<m_start_end.size();i++) {
+////                ellTotal+=m_start_end[i].end-m_start_end[i].start;
+////            }
+////            return ellTotal;
+//        return m_ell_total;
+//    }
+
+//    float max() const {
+//        return m_max;
+//    }
+
+
+//    typedef std::shared_ptr<TimeStat> SPtr;
+
+//    TimeStat * m_parent;
+//    std::map<std::string,TimeStat::SPtr > m_map;
+//    AdvancedTimer::Time_t m_start;
+//    float m_time_since_start; //only updated in the root
+//    double m_ell_total;
+//    float m_max;
+//    std::vector<Start_End> m_start_end;
+//};
+
+
+
+//class ValStat {
+//public:
+
+//    ValStat()
+//    : m_min(0), m_max(0), m_vtotalIt(0), m_vtotal(0), m_vtotal2(0),  m_num(0), m_numIt(0)
+//    {}
+
+
+
+//    void clear() {
+//        m_num = 0.0;
+//        m_min = 0.0;
+//        m_max = 0.0;
+//        m_vtotalIt = 0.0;
+//        m_vtotal = 0.0;
+//        m_vtotal2 = 0.0;
+//        m_numIt = 0.0;
+//    }
+
+//    ValStat& operator=(const ValStat& input)
+//    {
+//        m_min = input.m_min;
+//        m_max = input.m_max;
+//        m_vtotalIt = input.m_vtotalIt;
+//        m_vtotal = input.m_vtotal;
+//        m_vtotal2 = input.m_vtotal2;
+//        m_num = input.m_num;
+//        m_numIt = input.m_numIt;
+
+//        return *this;
+//    }
+
+//    ValStat * processSetVal(double val)
+//    {
+//        if (m_num == 1 || m_vtotalIt < m_min) m_min = m_vtotalIt;
+//        if (m_num == 1 || m_vtotalIt > m_max) m_max = m_vtotalIt;
+
+//        m_vtotalIt = val;
+//        m_vtotal += val;
+//        m_vtotal2 += val*val;
+//        ++m_num;
+
+//        return this;
+//    }
+
+////        ValStat * processAddVal(double val)
+////        {
+////            if (m_num == 1 || m_vtotalIt < m_min) m_min = m_vtotalIt;
+////            if (m_num == 1 || m_vtotalIt > m_max) m_max = m_vtotalIt;
+
+////            m_vtotalIt += val;
+////            m_vtotal += val;
+////            m_vtotal2 += val*val;
+
+////            return this;
+////        }
+
+////        void printHeader(unsigned maxLevel,int additionalTabs) const;
+
+////        void print(unsigned level, double total,unsigned maxLevel, double& elapsed, int additionalTabs) const;
+
+
+//    float max() const {
+//        return m_max;
+//    }
+
+//    float min() const {
+//        return m_min;
+//    }
+
+
+//    typedef std::shared_ptr<ValStat> SPtr;
+
+//    double m_min, m_max, m_vtotalIt;
+//    double m_vtotal, m_vtotal2;
+//    int m_num, m_numIt;
+//};
+
+
 class ShowStats: public BaseCustomGUI {
 
 public:
 
     Params<std::set<std::string> > d_filer;
+    Params<double> d_ellapsed;
 
-	ShowStats()
+    ShowStats()
     : d_filer(initParams(&d_filer,"filer","List of filter"))
+    , d_ellapsed(initParams(&d_ellapsed, (double) 1000, "ellapsed","List of filter"))
     , m_autofit(true)
     , m_timeline(true)
     , m_show_prev(false)
     , m_draw_graph(true)
-    , m_draw_filter(false) {}
+    , m_draw_filter(false) {
+        d_ellapsed.addCallback([this](){ startRecordingTimer(); });
+    }
+
+    void startRecordingTimer() {
+        if (! assist::core::helper::AdvancedTimer::getRecords()->activated) return;
+
+        if (assist::core::helper::Scheduler::hasSchedulingData(assist::core::helper::AdvancedTimer::getRecords())) {
+            assist::core::helper::Scheduler::SchedulingData * scheduling = assist::core::helper::Scheduler::getSchedulingData(assist::core::helper::AdvancedTimer::getRecords());
+            scheduling->m_desiredEllapsedTime = d_ellapsed.getValue();
+        } else {
+            assist::core::helper::Scheduler::addScheduler(assist::core::helper::AdvancedTimer::getRecords(),"Timer Clear", [](){
+                if (! assist::core::helper::AdvancedTimer::getRecords()->activated) return;
+                assist::core::helper::AdvancedTimer::getRecords()->swap();
+//                assist::core::helper::AdvancedTimer::stepBegin("Timer Clear");
+            },d_ellapsed.getValue());
+        }
+    }
 
     void draw() override {
-        ImGui::Text("Scheduler FPS = %d",core::helper::AdvancedTimer::getSchedulerFPS());
-        ImGui::SameLine();
-        ImGui::Text("  |  Completed timelines = %d",core::helper::AdvancedTimer::getCounter());
+        ImGui::Text("Scheduler FPS = %d",core::helper::Scheduler::getFPS());
+//        ImGui::SameLine();
+//        ImGui::Text("  |  Completed timelines = %d",core::helper::AdvancedTimer::getCounter());
 
 //        ImGui::SameLine();
 
-        bool activate = assist::core::helper::AdvancedTimer::isActivated();
-        if (ImGui::Checkbox("Activate",&activate)) {
-            assist::core::helper::AdvancedTimer::setActivate(activate);
+        if (ImGui::Checkbox("Activate",&assist::core::helper::AdvancedTimer::getRecords()->activated)) {
+            if (assist::core::helper::AdvancedTimer::getRecords()->activated) {
+                assist::core::helper::AdvancedTimer::getRecords()->clear();
+                startRecordingTimer();
+            } else assist::core::helper::Scheduler::removeScheduler(assist::core::helper::AdvancedTimer::getRecords());
         }
+
+//        auto & records = assist::core::helper::AdvancedTimer::getRecords();
+
+//        if (! records) return;
 
         ImGui::SameLine();
         ImGui::Checkbox("Show graph",&m_draw_graph);
@@ -51,14 +289,12 @@ public:
         ImGui::SameLine();
         ImGui::Checkbox("Show Previous",&m_show_prev);
 
+        double freq = d_ellapsed.getValue();
         ImGui::SameLine();
-        double freq = assist::core::helper::AdvancedTimer::getFrequencyUpdate();
 
-//        ImGui::PushID(&(m_data->beginEdit()[i][j]));
         ImGui::PushItemWidth(80);
         if (ImGui::InputDouble("Time integration (ms)",&freq))
-            assist::core::helper::AdvancedTimer::setFrequencyUpdate(freq);
-//        ImGui::PushID(&(m_data->beginEdit()[i][j]));
+            d_ellapsed.setValue(freq);
         ImGui::PopItemWidth();
 
         if (freq == 0) return;
@@ -68,17 +304,24 @@ public:
             m_draw_filter=!m_draw_filter;
         }
 
-        const core::helper::AdvancedTimer::TimeStat * stat;
-        if (m_show_prev) stat = &assist::core::helper::AdvancedTimer::getLast();
-        else stat = &assist::core::helper::AdvancedTimer::getStat();
+
+        unsigned id = core::helper::AdvancedTimer::getRecords()->idwork;
+        if (m_show_prev) id = (id) ? 0 : 1;
+
+        const std::vector<core::helper::AdvancedTimer::Record> & show_records = core::helper::AdvancedTimer::getRecords()->records[id];
+        const core::helper::AdvancedTimer::Time_t & start = core::helper::AdvancedTimer::getRecords()->start_period[id];
+
+//        const core::helper::AdvancedTimer::TimeStat * stat;
+//        if (m_show_prev) stat = &assist::core::helper::AdvancedTimer::getLast();
+//        else stat = &assist::core::helper::AdvancedTimer::getStat();
 
 
         if (m_draw_graph) {
-            draw_timeline(stat);
+            draw_timeline(show_records,start);
             ImGui::Separator();
         }
 
-        draw_table(stat);
+//        draw_table(records,start);
 
         if (m_draw_filter) {
             if (!ImGui::Begin("Filter", &m_draw_filter)) {
@@ -97,7 +340,7 @@ public:
             ImGui::TableNextColumn();
 
             ImGui::TableSetColumnIndex(0);
-            draw_filter(stat);
+            draw_filter(show_records);
 
             ImGui::TableSetColumnIndex(1);
             std::set<std::string> toerase;
@@ -119,53 +362,121 @@ public:
             ImGui::End();
         }
 
-        ImGui::Separator();
+//        ImGui::Separator();
 
-        const std::map<std::string, assist::core::helper::AdvancedTimer::ValStat::SPtr > * val;
-        if (m_show_prev) val = &assist::core::helper::AdvancedTimer::getLastValStat();
-        else val = &assist::core::helper::AdvancedTimer::getValStat();
+//        const std::map<std::string, assist::core::helper::AdvancedTimer::ValStat::SPtr > * val;
+//        if (m_show_prev) val = &assist::core::helper::AdvancedTimer::getLastValStat();
+//        else val = &assist::core::helper::AdvancedTimer::getValStat();
 
-        draw_table_Val(val);
+//        draw_table_Val(val);
 
 	}
 
-    void print_plot(const char * name, const assist::core::helper::AdvancedTimer::TimeStat * stat, unsigned level) {
-        auto it_filter = d_filer.getValue().find(name);
-        if (it_filter==d_filer.getValue().cend()) {
-            const float width=0.4;
-            float level_up[2] = { level+width , level+width};
-            float level_down[2] = { level-width , level-width};
+    void print_plot(const core::helper::AdvancedTimer::Record & begin,const core::helper::AdvancedTimer::Record & end, const core::helper::AdvancedTimer::Time_t & start) {
+        const float width=0.4;
+        int level = 0; //for multi threading
+        float level_up[2] = { level+width , level+width};
+        float level_down[2] = { level-width , level-width};
+        float data[2];
+        data[0] = std::chrono::duration_cast<std::chrono::microseconds>(begin.start - start).count()/ 1000.0;;
+        data[1] = std::chrono::duration_cast<std::chrono::microseconds>(end.start - start).count()/ 1000.0;;
 
-            for (unsigned i=0;i<stat->m_start_end.size();i++) {
-                float * data = (float*) &stat->m_start_end[i];
-                ImPlot::PlotShaded(name,data,level_up,level_down,2);
+        ImPlot::PlotShaded(begin.label,data,level_up,level_down,2);
+    }
+
+    void inline print_plot(const std::vector<core::helper::AdvancedTimer::Record> & records,unsigned i, const core::helper::AdvancedTimer::Time_t & start ) {
+        std::string label(records[i].label);
+//        std::cout << label << std::endl;
+//        if (label == "Timer Clear")
+//        std::cout << std::chrono::duration_cast<std::chrono::microseconds>(records[i].start - start).count() / 1000 << std::endl;
+        for (unsigned j=i+1;j<records.size();j++) {
+            if (records[j].type==core::helper::AdvancedTimer::END &&
+                std::string(records[j].label) == label) {
+                print_plot(records[i],records[j],start);
+                return;
             }
         }
-
-        for (auto it = stat->m_map.begin();it != stat->m_map.end();it++) {
-            print_plot(it->first.c_str(), it->second.get(), level);
-        }
+//        std::cerr << "No end step found for " << records[i].label << std::endl;
     }
 
 
-    void inline draw_filter(const assist::core::helper::AdvancedTimer::TimeStat * stat) {
-        for (auto it = stat->m_map.cbegin();it != stat->m_map.cend();it++) {
-            auto it_filter = d_filer.getValue().find(it->first);
+    void inline draw_filter(const std::vector<core::helper::AdvancedTimer::Record> & stat) {
+        std::set<std::string> keys;
+        for (unsigned i=0;i<stat.size();i++) {
+            keys.insert(stat[i].label);
+        }
+
+        for (auto it=keys.cbegin();it!=keys.cend();it++) {
+            auto it_filter = d_filer.getValue().find(*it);
             if (it_filter==d_filer.getValue().cend()) {
-                if (ImGui::Button(it->first.c_str())) {
-                    d_filer.beginEdit().insert(it->first);
+                if (ImGui::Button((*it).c_str())) {
+                    d_filer.beginEdit().insert(*it);
                     d_filer.endEdit();
                 }
             }
-            draw_filter(it->second.get());
         }
     }
 
+    void inline draw_timeline(const std::vector<core::helper::AdvancedTimer::Record> & records,const core::helper::AdvancedTimer::Time_t & start ) {
+        //        ImGui::BulletText("The Y-axis has been configured to auto-fit to only the data visible in X-axis range.");
+        //        ImGui::BulletText("Zoom and pan the X-axis. Disable Stems to see a difference in fit.");
+        //        ImGui::BulletText("If ImPlotAxisFlags_RangeFit is disabled, the axis will fit ALL data.");
+        //        static ImPlotAxisFlags xflags = ImPlotAxisFlags_None;
+        //        static ImPlotAxisFlags yflags = ImPlotAxisFlags_AutoFit|ImPlotAxisFlags_RangeFit;
+        //        ImGui::TextUnformatted("X: "); ImGui::SameLine();
+        //        ImGui::CheckboxFlags("ImPlotAxisFlags_AutoFit##X", (unsigned int*)&xflags, ImPlotAxisFlags_AutoFit); ImGui::SameLine();
+        //        ImGui::CheckboxFlags("ImPlotAxisFlags_RangeFit##X", (unsigned int*)&xflags, ImPlotAxisFlags_RangeFit);
+        //        ImGui::TextUnformatted("Y: "); ImGui::SameLine();
+        //        ImGui::CheckboxFlags("ImPlotAxisFlags_AutoFit##Y", (unsigned int*)&yflags, ImPlotAxisFlags_AutoFit); ImGui::SameLine();
+        //        ImGui::CheckboxFlags("ImPlotAxisFlags_RangeFit##Y", (unsigned int*)&yflags, ImPlotAxisFlags_RangeFit);
+
+        double freq = d_ellapsed.getValue();
+
+        ImGui::Checkbox("AutoFit##X", &m_autofit);ImGui::SameLine();
+        ImGui::Checkbox("Timeline", &m_timeline);
+
+        if (ImPlot::BeginPlot("Timeline")) {
+            ImPlotAxisFlags xflags = ImPlotAxisFlags_NoLabel;
+
+            float y[2] = { 0.0f, 0.0f };
+
+            if (m_autofit) {
+                float autofit[2] = { 0.0f, (float) freq };
+                xflags|=ImPlotAxisFlags_AutoFit;
+
+                ImPlot::PlotLine("",autofit,y,2);
+            }
+
+            ImPlot::SetupAxes("X","Y",xflags,ImPlotAxisFlags_AutoFit|ImPlotAxisFlags_NoTickMarks|ImPlotAxisFlags_NoGridLines|ImPlotAxisFlags_NoLabel|ImPlotAxisFlags_NoTickLabels);
+            ImPlot::SetupAxisLimitsConstraints(ImAxis_X1, 0, freq);
+//            ImPlot::SetupLegend(ImPlotLocation_East, ImPlotLegendFlags_NoButtons);
+
+            if (! m_show_prev && m_timeline) {
+                double ell = (std::chrono::duration_cast<std::chrono::microseconds>(core::helper::AdvancedTimer::getTime() - start).count())/ 1000.0;;
+
+                float timeline[2] = { 0.0f, (float) ell };
+                ImPlot::PlotLine("Timeline",timeline,y,2);
+            }
+
+            for (unsigned i=0;i<records.size();i++) {
+                auto it_filter = d_filer.getValue().find(records[i].label);
+                if (it_filter!=d_filer.getValue().cend())  continue;
+
+                if (records[i].type==core::helper::AdvancedTimer::BEGIN) {
+                    print_plot(records,i,start);
+                }
+            }
+
+            ImPlot::EndPlot();
+        }
+    }
+
+    /*
     void print(const assist::core::helper::AdvancedTimer::TimeStat * stat, unsigned level, double total, std::string& maxDepth) {
 //        auto last = assist::core::helper::AdvancedTimer::getLast();
 
-		for (auto it = stat->m_map.begin();it != stat->m_map.end();it++)
-		{
+        for (auto it = stat->m_map.begin();it != stat->m_map.end();it++)
+        {
 //            std::cout << it->first << " : " << it->second->m_start_end.size() << std::endl;
             auto it_filter = d_filer.getValue().find(it->first);
             if (it_filter==d_filer.getValue().cend()) {
@@ -211,54 +522,6 @@ public:
                 }
             }
             print(it->second.get(), level+1, total,maxDepth);
-		}
-	}
-
-    void inline draw_timeline(const assist::core::helper::AdvancedTimer::TimeStat * stat) {
-        //        ImGui::BulletText("The Y-axis has been configured to auto-fit to only the data visible in X-axis range.");
-        //        ImGui::BulletText("Zoom and pan the X-axis. Disable Stems to see a difference in fit.");
-        //        ImGui::BulletText("If ImPlotAxisFlags_RangeFit is disabled, the axis will fit ALL data.");
-        //        static ImPlotAxisFlags xflags = ImPlotAxisFlags_None;
-        //        static ImPlotAxisFlags yflags = ImPlotAxisFlags_AutoFit|ImPlotAxisFlags_RangeFit;
-        //        ImGui::TextUnformatted("X: "); ImGui::SameLine();
-        //        ImGui::CheckboxFlags("ImPlotAxisFlags_AutoFit##X", (unsigned int*)&xflags, ImPlotAxisFlags_AutoFit); ImGui::SameLine();
-        //        ImGui::CheckboxFlags("ImPlotAxisFlags_RangeFit##X", (unsigned int*)&xflags, ImPlotAxisFlags_RangeFit);
-        //        ImGui::TextUnformatted("Y: "); ImGui::SameLine();
-        //        ImGui::CheckboxFlags("ImPlotAxisFlags_AutoFit##Y", (unsigned int*)&yflags, ImPlotAxisFlags_AutoFit); ImGui::SameLine();
-        //        ImGui::CheckboxFlags("ImPlotAxisFlags_RangeFit##Y", (unsigned int*)&yflags, ImPlotAxisFlags_RangeFit);
-
-        double freq = assist::core::helper::AdvancedTimer::getFrequencyUpdate();
-
-        ImGui::Checkbox("AutoFit##X", &m_autofit);ImGui::SameLine();
-        ImGui::Checkbox("Timeline", &m_timeline);
-
-        if (ImPlot::BeginPlot("Timeline")) {
-            ImPlotAxisFlags xflags = ImPlotAxisFlags_NoLabel;
-
-            float y[2] = { 0.0f, 0.0f };
-
-            if (m_autofit) {
-                float autofit[2] = { 0.0f, (float) freq };
-                xflags|=ImPlotAxisFlags_AutoFit;
-
-                ImPlot::PlotLine("",autofit,y,2);
-            }
-
-            ImPlot::SetupAxes("X","Y",xflags,ImPlotAxisFlags_AutoFit|ImPlotAxisFlags_NoTickMarks|ImPlotAxisFlags_NoGridLines|ImPlotAxisFlags_NoLabel|ImPlotAxisFlags_NoTickLabels);
-            ImPlot::SetupAxisLimitsConstraints(ImAxis_X1, 0, freq);
-//            ImPlot::SetupLegend(ImPlotLocation_East, ImPlotLegendFlags_NoButtons);
-
-            if (m_timeline) {
-                double ell = stat->ellTotal();
-                float timeline[2] = { 0.0f, (float) ell };
-                ImPlot::PlotLine("Timeline",timeline,y,2);
-            }
-
-            for (auto it = stat->m_map.begin();it != stat->m_map.end();it++) {
-                print_plot(it->first.c_str(),it->second.get(),0);
-            }
-
-            ImPlot::EndPlot();
         }
     }
 
@@ -380,7 +643,7 @@ public:
             ImGui::Text("%s", it->first.c_str());
         }
     }
-
+*/
 private:
     bool m_autofit;
     bool m_timeline;
