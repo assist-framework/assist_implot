@@ -130,6 +130,8 @@ public:
     , m_show_prev(false)
     , m_draw_graph(true)
     , m_draw_filter(false) {
+        m_min = 0;
+        m_max = 5;
         d_ellapsed.addCallback([this](){ startRecordingTimer(); });
     }
 
@@ -188,6 +190,7 @@ public:
         }
 
 
+
         unsigned id = core::helper::AdvancedTimer::getRecords()->idwork;
         if (m_show_prev) id = (id) ? 0 : 1;
 
@@ -199,7 +202,15 @@ public:
 //        else stat = &assist::core::helper::AdvancedTimer::getStat();
 
 
-
+//        std::cout << "======================================================" << std::endl;
+//        for (unsigned i=0;i<show_records.size();i++) {
+//            long time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::time_point_cast<std::chrono::milliseconds>(show_records[i].start).time_since_epoch()).count();
+//            if (show_records[i].type == core::helper::AdvancedTimer::BEGIN) {
+//                std::cout << ">(" << time << ")" << show_records[i].label << std::endl;
+//            } else if (show_records[i].type == core::helper::AdvancedTimer::END)  {
+//                std::cout << "<(" <<  time << ")" << show_records[i].label << std::endl;
+//            }
+//        }
 
         if (m_draw_filter) {
             if (!ImGui::Begin("Filter", &m_draw_filter)) {
@@ -246,6 +257,14 @@ public:
             ImGui::Separator();
         }
 
+        ImGui::PushItemWidth(80);
+        ImGui::InputInt("min Level",&m_min);
+        ImGui::PopItemWidth();
+        ImGui::SameLine();
+        ImGui::PushItemWidth(80);
+        ImGui::InputInt("max Level",&m_max);
+        ImGui::PopItemWidth();
+
         TimeStat stat;
         build_time_stat(show_records,stat);
         draw_table(show_records,start,stat);
@@ -289,12 +308,13 @@ public:
 
 
     void inline draw_filter(const std::vector<core::helper::AdvancedTimer::Record> & stat) {
-        std::set<std::string> keys;
+
         for (unsigned i=0;i<stat.size();i++) {
-            keys.insert(stat[i].label);
+            std::string label(stat[i].label);
+            if (! label.empty()) m_keys_filter.insert(label);
         }
 
-        for (auto it=keys.cbegin();it!=keys.cend();it++) {
+        for (auto it=m_keys_filter.cbegin();it!=m_keys_filter.cend();it++) {
             auto it_filter = d_filer.getValue().find(*it);
             if (it_filter==d_filer.getValue().cend()) {
                 if (ImGui::Button((*it).c_str())) {
@@ -366,49 +386,51 @@ public:
 
         for (auto it = stat->m_map.begin();it != stat->m_map.end();it++)
         {
-//            std::cout << it->first << " : " << it->second->m_start_end.size() << std::endl;
-            auto it_filter = d_filer.getValue().find(it->first);
-            if (it_filter==d_filer.getValue().cend()) {
-                unsigned nbcall = it->second->nb_call;
+            if (level>=m_min && level <= m_max) {
 
-                if (nbcall) {
-                    double ell_in_ms = it->second->m_ell_total;
+                auto it_filter = d_filer.getValue().find(it->first);
+                if (it_filter==d_filer.getValue().cend()) {
+                    unsigned nbcall = it->second->nb_call;
 
-                    double ell = ell_in_ms / (double) nbcall;
-                    double max = it->second->m_max;
+                    if (nbcall) {
+                        double ell_in_ms = it->second->m_ell_total;
 
-                    std::stringstream buffer;
-                    for (unsigned i = 0; i < level; i++) buffer << "|";
-                    buffer<<level;
+                        double ell = ell_in_ms / (double) nbcall;
+                        double max = it->second->m_max;
 
-                    if(ImGui::CalcTextSize(maxDepth.c_str()).x<ImGui::CalcTextSize(buffer.str().c_str()).x)
-                        maxDepth = buffer.str();
+                        std::stringstream buffer;
+                        for (unsigned i = 0; i < level; i++) buffer << "|";
+                        buffer<<level;
 
-                    ImGui::TableNextColumn();
-                    ImGui::TableSetColumnIndex(0);
-                    ImGui::Text("%s",buffer.str().c_str());
-                    ImGui::TableSetColumnIndex(1);
+                        if(ImGui::CalcTextSize(maxDepth.c_str()).x<ImGui::CalcTextSize(buffer.str().c_str()).x)
+                            maxDepth = buffer.str();
 
-                    ImGui::Text("%d", nbcall);
-                    ImGui::TableSetColumnIndex(2);
+                        ImGui::TableNextColumn();
+                        ImGui::TableSetColumnIndex(0);
+                        ImGui::Text("%s",buffer.str().c_str());
+                        ImGui::TableSetColumnIndex(1);
 
-                    ImGui::Text("%0.2f", ell_in_ms);
-                    ImGui::TableSetColumnIndex(3);
+                        ImGui::Text("%d", nbcall);
+                        ImGui::TableSetColumnIndex(2);
 
-                    ImGui::Text("%0.2f", ell);
-                    ImGui::TableSetColumnIndex(4);
+                        ImGui::Text("%0.2f", ell_in_ms);
+                        ImGui::TableSetColumnIndex(3);
 
-                    ImGui::Text("%0.2f", max);
-                    ImGui::TableSetColumnIndex(5);
-                    ImGui::Text("%0.2f", (ell_in_ms / stat->m_ell_total) * 100.0 );
+                        ImGui::Text("%0.2f", ell);
+                        ImGui::TableSetColumnIndex(4);
 
-                    ImGui::TableSetColumnIndex(6);
-                    ImGui::Text("%0.2f", (ell_in_ms / total) * 100.0 );
+                        ImGui::Text("%0.2f", max);
+                        ImGui::TableSetColumnIndex(5);
+                        ImGui::Text("%0.2f", (ell_in_ms / stat->m_ell_total) * 100.0 );
+
+                        ImGui::TableSetColumnIndex(6);
+                        ImGui::Text("%0.2f", (ell_in_ms / total) * 100.0 );
 
 
-                    ImGui::TableSetColumnIndex(7);
-                    ImGui::Text("%s", it->first.c_str());
+                        ImGui::TableSetColumnIndex(7);
+                        ImGui::Text("%s", it->first.c_str());
 
+                    }
                 }
             }
             printTableLineStat(it->second.get(), level+1, maxDepth);
@@ -443,17 +465,21 @@ public:
                 stat->m_map[label] = child;
                 stat = child.get();
                 stat->last_begin = i;
-                stat->nb_call++;
             } else if (records[i].type == core::helper::AdvancedTimer::END)  {
-                if (stat->last_begin==std::numeric_limits<unsigned>::max()) continue;
+                if ((stat->last_begin!=std::numeric_limits<unsigned>::max())) {
+                    if (std::string(records[i].label) != std::string(records[stat->last_begin].label)) {
+                        std::cerr << "Wrong label begin = " << records[stat->last_begin].label  << " end = " << records[i].label << std::endl;
+                    }
 
-                double ell = std::chrono::duration_cast<std::chrono::microseconds>(records[i].start - records[stat->last_begin].start).count()/ 1000.0;;
+                    double ell = std::chrono::duration_cast<std::chrono::microseconds>(records[i].start - records[stat->last_begin].start).count()/ 1000.0;;
 
-                stat->m_ell_total += ell;
-                if (ell>stat->m_max) stat->m_max = ell;
-                if (ell<stat->m_min) stat->m_min = ell;
+                    stat->nb_call++;
+                    stat->m_ell_total += ell;
+                    if (ell>stat->m_max) stat->m_max = ell;
+                    if (ell<stat->m_min) stat->m_min = ell;
 
-                stat->last_begin = std::numeric_limits<unsigned>::max();
+                    stat->last_begin = std::numeric_limits<unsigned>::max();
+                }
 
                 if (stat->parent==NULL) continue;
                 stat = stat->parent;
@@ -592,6 +618,9 @@ private:
     bool m_show_prev;
     bool m_draw_graph;
     bool m_draw_filter;
+    int m_min,m_max;
+
+    std::set<std::string> m_keys_filter;
 
 };
 
