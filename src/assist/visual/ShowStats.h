@@ -386,7 +386,7 @@ public:
 
         for (auto it = stat->m_map.begin();it != stat->m_map.end();it++)
         {
-            if (level>=m_min && level <= m_max) {
+            if ((int) level>=m_min && (int) level <= m_max) {
 
                 auto it_filter = d_filer.getValue().find(it->first);
                 if (it_filter==d_filer.getValue().cend()) {
