@@ -19,8 +19,6 @@
 
 namespace assist::visual {
 
-
-
 struct TimeStat {
     typedef std::shared_ptr<TimeStat> SPtr;
 
