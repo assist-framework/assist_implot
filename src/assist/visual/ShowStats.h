@@ -131,21 +131,30 @@ public:
         m_min = 0;
         m_max = 5;
         d_ellapsed.addCallback([this](){ startRecordingTimer(); });
+        m_selected_id = std::this_thread::get_id();
+    }
+
+    virtual ~ShowStats() {
+        assist::core::helper::Scheduler::removeScheduler(this);
     }
 
     void startRecordingTimer() {
-        if (! assist::core::helper::AdvancedTimer::getRecords()->activated) return;
+        if (! assist::core::helper::AdvancedTimer::isActivated()) return;
 
-        if (assist::core::helper::Scheduler::hasSchedulingData(assist::core::helper::AdvancedTimer::getRecords())) {
-            assist::core::helper::Scheduler::SchedulingData * scheduling = assist::core::helper::Scheduler::getSchedulingData(assist::core::helper::AdvancedTimer::getRecords());
+        if (assist::core::helper::Scheduler::hasSchedulingData(this)) {
+            assist::core::helper::Scheduler::SchedulingData * scheduling = assist::core::helper::Scheduler::getSchedulingData(this);
             scheduling->m_desiredEllapsedTime = d_ellapsed.getValue();
         } else {
-            assist::core::helper::Scheduler::addScheduler(assist::core::helper::AdvancedTimer::getRecords(),"Timer Clear", [](){
-                if (! assist::core::helper::AdvancedTimer::getRecords()->activated) return;
-                assist::core::helper::AdvancedTimer::getRecords()->swap();
+            assist::core::helper::Scheduler::addScheduler(this,"Timer Clear", [this](){
+                if (! assist::core::helper::AdvancedTimer::isActivated()) return;
+                assist::core::helper::AdvancedTimer::getRecords(getThreadId()).swap();
 //                assist::core::helper::AdvancedTimer::stepBegin("Timer Clear");
             },d_ellapsed.getValue());
         }
+    }
+
+    std::thread::id getThreadId() {
+        return m_selected_id;
     }
 
     void draw() override {
@@ -153,18 +162,44 @@ public:
 //        ImGui::SameLine();
 //        ImGui::Text("  |  Completed timelines = %d",core::helper::AdvancedTimer::getCounter());
 
-//        ImGui::SameLine();
 
-        if (ImGui::Checkbox("Activate",&assist::core::helper::AdvancedTimer::getRecords()->activated)) {
-            if (assist::core::helper::AdvancedTimer::getRecords()->activated) {
-                assist::core::helper::AdvancedTimer::getRecords()->clear();
-                startRecordingTimer();
-            } else assist::core::helper::Scheduler::removeScheduler(assist::core::helper::AdvancedTimer::getRecords());
+        auto & recordsMap = assist::core::helper::AdvancedTimer::getRecordsMap();
+
+        unsigned item_current_idx = 0;
+        std::vector<std::string> m_record_thread_id;
+        for (auto it=recordsMap.cbegin();it!=recordsMap.cend();it++) {
+            if (it->first == m_selected_id)
+                item_current_idx = m_record_thread_id.size();
+
+            std::thread::id id = it->first;
+            std::stringstream ss;
+            ss << id;
+            m_record_thread_id.push_back(ss.str());
         }
 
-//        auto & records = assist::core::helper::AdvancedTimer::getRecords();
+        ImGui::PushItemWidth(ImGui::CalcTextSize("ThreadId").x * 1.5);
+        bool hasSelected = visual::comboSelection(m_record_thread_id,item_current_idx,std::string("Thread Id"));
+        if(hasSelected) {
+            auto it = recordsMap.cbegin();
+            for (unsigned i=0;i<item_current_idx;i++) it++;
+            m_selected_id = it->first;
+        }
+        ImGui::PopItemWidth();
 
-//        if (! records) return;
+        auto & record = assist::core::helper::AdvancedTimer::getRecords(getThreadId());
+
+        ImGui::SameLine();
+
+        bool b = assist::core::helper::AdvancedTimer::isActivated();
+        if (ImGui::Checkbox("Activate",&b)) {
+            assist::core::helper::AdvancedTimer::setActivated(b);
+
+            if (b) {
+                record.clear();
+                startRecordingTimer();
+            }
+//            else assist::core::helper::Scheduler::removeScheduler(this);
+        }
 
         ImGui::SameLine();
         ImGui::Checkbox("Show graph",&m_draw_graph);
@@ -189,11 +224,11 @@ public:
 
 
 
-        unsigned id = core::helper::AdvancedTimer::getRecords()->idwork;
+        unsigned id = record.idwork;
         if (m_show_prev) id = (id) ? 0 : 1;
 
-        const std::vector<core::helper::AdvancedTimer::Record> & show_records = core::helper::AdvancedTimer::getRecords()->records[id];
-        const core::helper::AdvancedTimer::Time_t & start = core::helper::AdvancedTimer::getRecords()->start_period[id];
+        const std::vector<core::helper::AdvancedTimer::Record> & show_records = record.records[id];
+        const core::helper::AdvancedTimer::Time_t & start = record.start_period[id];
 
 //        const core::helper::AdvancedTimer::TimeStat * stat;
 //        if (m_show_prev) stat = &assist::core::helper::AdvancedTimer::getLast();
@@ -619,6 +654,7 @@ private:
     int m_min,m_max;
 
     std::set<std::string> m_keys_filter;
+    std::thread::id m_selected_id;
 
 };
 
