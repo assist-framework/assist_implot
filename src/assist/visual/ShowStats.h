@@ -447,7 +447,7 @@ public:
             double max = stat->m_max;
 
             std::stringstream buffer;
-            for (unsigned i = 0; i < stat->level; i++) buffer << "|";
+            for (int i = 0; i < stat->level; i++) buffer << "|";
             buffer<<stat->level;
 
             ImGui::TableNextColumn();
