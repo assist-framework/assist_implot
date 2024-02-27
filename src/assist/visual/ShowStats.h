@@ -22,14 +22,15 @@ namespace assist::visual {
 struct TimeStat {
     typedef std::shared_ptr<TimeStat> SPtr;
 
-    std::map<std::string,TimeStat::SPtr > m_map;
+    std::vector<TimeStat::SPtr> m_childs;
 
     double m_ell_total;
     float m_max;
     float m_min;
     unsigned nb_call;
+    int level;
+    std::string label;
     TimeStat * parent;
-    unsigned last_begin;
 };
 
 
@@ -128,33 +129,37 @@ public:
     , m_show_prev(false)
     , m_draw_graph(true)
     , m_draw_filter(false) {
-        m_min = 0;
-        m_max = 5;
-        d_ellapsed.addCallback([this](){ startRecordingTimer(); });
-        m_selected_id = std::this_thread::get_id();
+        m_min_level = 0;
+        m_max_level = 5;
+        m_selected_id = std::thread::id();
+
+        d_ellapsed.addCallback([this](){
+            auto it = assist::core::helper::AdvancedTimer::getRecordsMap().find(m_selected_id);
+            if (it == assist::core::helper::AdvancedTimer::getRecordsMap().cend()) return;
+            startRecordingTimer(&it->second);
+        });
     }
 
     virtual ~ShowStats() {
         assist::core::helper::Scheduler::removeScheduler(this);
     }
 
-    void startRecordingTimer() {
-        if (! assist::core::helper::AdvancedTimer::isActivated()) return;
+    void startRecordingTimer(const assist::core::helper::AdvancedTimer::TimerRecord * record) {
+//        record->clear();
 
-        if (assist::core::helper::Scheduler::hasSchedulingData(this)) {
-            assist::core::helper::Scheduler::SchedulingData * scheduling = assist::core::helper::Scheduler::getSchedulingData(this);
-            scheduling->m_desiredEllapsedTime = d_ellapsed.getValue();
-        } else {
-            assist::core::helper::Scheduler::addScheduler(this,"Timer Clear", [this](){
-                if (! assist::core::helper::AdvancedTimer::isActivated()) return;
-                assist::core::helper::AdvancedTimer::getRecords(getThreadId()).swap();
-//                assist::core::helper::AdvancedTimer::stepBegin("Timer Clear");
+        if (! assist::core::helper::Scheduler::hasSchedulingData(record)) {
+            assist::core::helper::Scheduler::addScheduler(record,"Timer Swap", [this,record](){
+                if (record->isActivated()) record->swap();
             },d_ellapsed.getValue());
+        } else {
+            assist::core::helper::Scheduler::SchedulingData * data = assist::core::helper::Scheduler::getSchedulingData(record);
+            data->m_desiredEllapsedTime = d_ellapsed.getValue();
         }
     }
 
-    std::thread::id getThreadId() {
-        return m_selected_id;
+    void stopRecordingTimer(const assist::core::helper::AdvancedTimer::TimerRecord * record) {
+        record->desactivate();
+        assist::core::helper::Scheduler::removeScheduler(record);
     }
 
     void draw() override {
@@ -162,43 +167,50 @@ public:
 //        ImGui::SameLine();
 //        ImGui::Text("  |  Completed timelines = %d",core::helper::AdvancedTimer::getCounter());
 
+        bool main_activated = assist::core::helper::AdvancedTimer::isActivatedTimer();
+        if (ImGui::Checkbox("Activate",&main_activated)) {
+            if (main_activated) assist::core::helper::AdvancedTimer::activateTimer();
+            else assist::core::helper::AdvancedTimer::desactivateTimer();
+        }
+
+        if (!main_activated) return;
+
 
         auto & recordsMap = assist::core::helper::AdvancedTimer::getRecordsMap();
-
         unsigned item_current_idx = 0;
         std::vector<std::string> m_record_thread_id;
         for (auto it=recordsMap.cbegin();it!=recordsMap.cend();it++) {
-            if (it->first == m_selected_id)
+            if (it->first == m_selected_id) {
                 item_current_idx = m_record_thread_id.size();
-
-            std::thread::id id = it->first;
-            std::stringstream ss;
-            ss << id;
-            m_record_thread_id.push_back(ss.str());
+            } else {
+                it->second.desactivate();
+            }
+            m_record_thread_id.push_back(it->second.getName());
         }
 
-        ImGui::PushItemWidth(ImGui::CalcTextSize("ThreadId").x * 1.5);
-        bool hasSelected = visual::comboSelection(m_record_thread_id,item_current_idx,std::string("Thread Id"));
-        if(hasSelected) {
-            auto it = recordsMap.cbegin();
-            for (unsigned i=0;i<item_current_idx;i++) it++;
-            m_selected_id = it->first;
-        }
+        ImGui::PushItemWidth(200.0);
+        visual::comboSelection(m_record_thread_id,item_current_idx,std::string("##Thread Id"));
         ImGui::PopItemWidth();
 
-        auto & record = assist::core::helper::AdvancedTimer::getRecords(getThreadId());
+
+        unsigned i=0;
+        for (auto it=recordsMap.cbegin();it!=recordsMap.cend();it++) {
+            if (i==item_current_idx) m_selected_id = it->first;
+            i++;
+        }
+
+        auto it = assist::core::helper::AdvancedTimer::getRecordsMap().find(m_selected_id);
+        if (it == assist::core::helper::AdvancedTimer::getRecordsMap().cend()) return;
+
+        const assist::core::helper::AdvancedTimer::TimerRecord & records = it->second;
 
         ImGui::SameLine();
-
-        bool b = assist::core::helper::AdvancedTimer::isActivated();
-        if (ImGui::Checkbox("Activate",&b)) {
-            assist::core::helper::AdvancedTimer::setActivated(b);
-
+        bool b = records.isActivated();
+        if (ImGui::Checkbox("Update",&b)) {
             if (b) {
-                record.clear();
-                startRecordingTimer();
-            }
-//            else assist::core::helper::Scheduler::removeScheduler(this);
+                records.activate();
+                startRecordingTimer(&records);
+            } else records.desactivate();
         }
 
         ImGui::SameLine();
@@ -222,13 +234,15 @@ public:
             m_draw_filter=!m_draw_filter;
         }
 
+        unsigned id = (m_show_prev) ? records.getNotIdWork() : records.getIdWork();
 
+        const std::vector<core::helper::AdvancedTimer::Record> & show_records = records.getRecords(id);
+        const core::helper::AdvancedTimer::Time_t & start = records.getStartPeriod(id);
 
-        unsigned id = record.idwork;
-        if (m_show_prev) id = (id) ? 0 : 1;
-
-        const std::vector<core::helper::AdvancedTimer::Record> & show_records = record.records[id];
-        const core::helper::AdvancedTimer::Time_t & start = record.start_period[id];
+        if (m_show_prev) {
+            long ell = d_ellapsed.getValue();
+            m_end_prof = records.getStartPeriod(id) + std::chrono::milliseconds(ell);
+        } else if (b) m_end_prof = assist::core::helper::AdvancedTimer::getTime();
 
 //        const core::helper::AdvancedTimer::TimeStat * stat;
 //        if (m_show_prev) stat = &assist::core::helper::AdvancedTimer::getLast();
@@ -286,21 +300,20 @@ public:
 
 
         if (m_draw_graph) {
-            draw_timeline(show_records,start);
+            draw_timeline(show_records,start,m_end_prof);
             ImGui::Separator();
         }
 
         ImGui::PushItemWidth(80);
-        ImGui::InputInt("min Level",&m_min);
+        ImGui::InputInt("min Level",&m_min_level);
         ImGui::PopItemWidth();
         ImGui::SameLine();
         ImGui::PushItemWidth(80);
-        ImGui::InputInt("max Level",&m_max);
+        ImGui::InputInt("max Level",&m_max_level);
         ImGui::PopItemWidth();
 
-        TimeStat stat;
-        build_time_stat(show_records,stat);
-        draw_table(show_records,start,stat);
+
+        draw_table(show_records,start,m_end_prof);
 
 //        ImGui::Separator();
 
@@ -312,32 +325,33 @@ public:
 
 	}
 
-    void print_plot(const core::helper::AdvancedTimer::Record & begin,const core::helper::AdvancedTimer::Record & end, const core::helper::AdvancedTimer::Time_t & start) {
-        const float width=0.4;
-        int level = 0; //for multi threading
-        float level_up[2] = { level+width , level+width};
-        float level_down[2] = { level-width , level-width};
+    void print_plot(const core::helper::AdvancedTimer::Record & record, const core::helper::AdvancedTimer::Time_t & start_period) {
+        float level = record.level;
+        float level_up[2] = { level+1, level+1};
+        float level_down[2] = { level, level};
         float data[2];
-        data[0] = std::chrono::duration_cast<std::chrono::microseconds>(begin.start - start).count()/ 1000.0;;
-        data[1] = std::chrono::duration_cast<std::chrono::microseconds>(end.start - start).count()/ 1000.0;;
+        double start = std::chrono::duration_cast<std::chrono::microseconds>(record.start_time - start_period).count();
+        double end = std::chrono::duration_cast<std::chrono::microseconds>(record.end_time - start_period).count();
+        data[0] = start / 1000.0;
+        data[1] = end / 1000.0;
 
-        ImPlot::PlotShaded(begin.label,data,level_up,level_down,2);
+        ImPlot::PlotShaded(record.label,data,level_down,level_up,2);
     }
 
-    void inline print_plot(const std::vector<core::helper::AdvancedTimer::Record> & records,unsigned i, const core::helper::AdvancedTimer::Time_t & start ) {
-        std::string label(records[i].label);
-//        std::cout << label << std::endl;
-//        if (label == "Timer Clear")
-//        std::cout << std::chrono::duration_cast<std::chrono::microseconds>(records[i].start - start).count() / 1000 << std::endl;
-        for (unsigned j=i+1;j<records.size();j++) {
-            if (records[j].type==core::helper::AdvancedTimer::END &&
-                std::string(records[j].label) == label) {
-                print_plot(records[i],records[j],start);
-                return;
-            }
-        }
-//        std::cerr << "No end step found for " << records[i].label << std::endl;
-    }
+//    void inline print_plot(const std::vector<core::helper::AdvancedTimer::Record> & records,unsigned i, const core::helper::AdvancedTimer::Time_t & start ) {
+//        std::string label(records[i].label);
+////        std::cout << label << std::endl;
+////        if (label == "Timer Clear")
+////        std::cout << std::chrono::duration_cast<std::chrono::microseconds>(records[i].start - start).count() / 1000 << std::endl;
+//        for (unsigned j=i+1;j<records.size();j++) {
+//            if (records[j].type==core::helper::AdvancedTimer::END &&
+//                std::string(records[j].label) == label) {
+//                print_plot(records[i],records[j],start);
+//                return;
+//            }
+//        }
+////        std::cerr << "No end step found for " << records[i].label << std::endl;
+//    }
 
 
     void inline draw_filter(const std::vector<core::helper::AdvancedTimer::Record> & stat) {
@@ -358,7 +372,7 @@ public:
         }
     }
 
-    void inline draw_timeline(const std::vector<core::helper::AdvancedTimer::Record> & records,const core::helper::AdvancedTimer::Time_t & start ) {
+    void inline draw_timeline(const std::vector<core::helper::AdvancedTimer::Record> & records,const core::helper::AdvancedTimer::Time_t & start,const core::helper::AdvancedTimer::Time_t & end) {
         //        ImGui::BulletText("The Y-axis has been configured to auto-fit to only the data visible in X-axis range.");
         //        ImGui::BulletText("Zoom and pan the X-axis. Disable Stems to see a difference in fit.");
         //        ImGui::BulletText("If ImPlotAxisFlags_RangeFit is disabled, the axis will fit ALL data.");
@@ -392,8 +406,12 @@ public:
             ImPlot::SetupAxisLimitsConstraints(ImAxis_X1, 0, freq);
 //            ImPlot::SetupLegend(ImPlotLocation_East, ImPlotLegendFlags_NoButtons);
 
-            if (! m_show_prev && m_timeline) {
-                double ell = (std::chrono::duration_cast<std::chrono::microseconds>(core::helper::AdvancedTimer::getTime() - start).count())/ 1000.0;;
+            if (m_timeline) {
+                double ell = (m_show_prev) ?
+                                std::chrono::duration_cast<std::chrono::microseconds>(end - start).count() :
+                                std::chrono::duration_cast<std::chrono::microseconds>(core::helper::AdvancedTimer::getTime() - start).count();
+
+                ell *= 1.0 / 1000.0;
 
                 float timeline[2] = { 0.0f, (float) ell };
                 ImPlot::PlotLine("Timeline",timeline,y,2);
@@ -402,125 +420,127 @@ public:
             for (unsigned i=0;i<records.size();i++) {
                 auto it_filter = d_filer.getValue().find(records[i].label);
                 if (it_filter!=d_filer.getValue().cend())  continue;
+                if (records[i].type != core::helper::AdvancedTimer::TIMER) continue;
+                if (! records[i].valid) continue;
 
-                if (records[i].type==core::helper::AdvancedTimer::BEGIN) {
-                    print_plot(records,i,start);
-                }
+                print_plot(records[i],start);
             }
 
             ImPlot::EndPlot();
         }
     }
 
-    void printTableLineStat(const TimeStat * stat, unsigned level, std::string& maxDepth) {
-//        auto last = assist::core::helper::AdvancedTimer::getLast();
+    void printTableLineStat(const TimeStat * stat, double total) {
+        auto it_filter = d_filer.getValue().find(stat->label);
+        if (it_filter!=d_filer.getValue().cend()) return;
 
-        double total = stat->m_ell_total;
+        if ((int) stat->level >= m_min_level &&
+            (int) stat->level <= m_max_level) {
+    //        if (stat->nb_call == 0) return;
 
-        for (auto it = stat->m_map.begin();it != stat->m_map.end();it++)
-        {
-            if ((int) level>=m_min && (int) level <= m_max) {
+    //        double total = stat->m_ell_total;
 
-                auto it_filter = d_filer.getValue().find(it->first);
-                if (it_filter==d_filer.getValue().cend()) {
-                    unsigned nbcall = it->second->nb_call;
+            unsigned nbcall = stat->nb_call;
+            double ell_in_ms = stat->m_ell_total;
 
-                    if (nbcall) {
-                        double ell_in_ms = it->second->m_ell_total;
+            double ell = ell_in_ms / (double) nbcall;
+            double max = stat->m_max;
 
-                        double ell = ell_in_ms / (double) nbcall;
-                        double max = it->second->m_max;
+            std::stringstream buffer;
+            for (unsigned i = 0; i < stat->level; i++) buffer << "|";
+            buffer<<stat->level;
 
-                        std::stringstream buffer;
-                        for (unsigned i = 0; i < level; i++) buffer << "|";
-                        buffer<<level;
+            ImGui::TableNextColumn();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::Text("%s",buffer.str().c_str());
+            ImGui::TableSetColumnIndex(1);
 
-                        if(ImGui::CalcTextSize(maxDepth.c_str()).x<ImGui::CalcTextSize(buffer.str().c_str()).x)
-                            maxDepth = buffer.str();
+            ImGui::Text("%d", nbcall);
+            ImGui::TableSetColumnIndex(2);
 
-                        ImGui::TableNextColumn();
-                        ImGui::TableSetColumnIndex(0);
-                        ImGui::Text("%s",buffer.str().c_str());
-                        ImGui::TableSetColumnIndex(1);
+            ImGui::Text("%0.2f", ell_in_ms);
+            ImGui::TableSetColumnIndex(3);
 
-                        ImGui::Text("%d", nbcall);
-                        ImGui::TableSetColumnIndex(2);
+            ImGui::Text("%0.2f", ell);
+            ImGui::TableSetColumnIndex(4);
 
-                        ImGui::Text("%0.2f", ell_in_ms);
-                        ImGui::TableSetColumnIndex(3);
+            ImGui::Text("%0.2f", max);
+            ImGui::TableSetColumnIndex(5);
+            ImGui::Text("%0.2f", (ell_in_ms / stat->parent->m_ell_total) * 100.0 );
 
-                        ImGui::Text("%0.2f", ell);
-                        ImGui::TableSetColumnIndex(4);
+            ImGui::TableSetColumnIndex(6);
+            ImGui::Text("%0.2f", (ell_in_ms / total) * 100.0 );
 
-                        ImGui::Text("%0.2f", max);
-                        ImGui::TableSetColumnIndex(5);
-                        ImGui::Text("%0.2f", (ell_in_ms / stat->m_ell_total) * 100.0 );
+            ImGui::TableSetColumnIndex(7);
+            ImGui::Text("%s", stat->label.c_str());
+        }
 
-                        ImGui::TableSetColumnIndex(6);
-                        ImGui::Text("%0.2f", (ell_in_ms / total) * 100.0 );
-
-
-                        ImGui::TableSetColumnIndex(7);
-                        ImGui::Text("%s", it->first.c_str());
-
-                    }
-                }
-            }
-            printTableLineStat(it->second.get(), level+1, maxDepth);
+        for (auto it = stat->m_childs.begin();it != stat->m_childs.end();it++) {
+            printTableLineStat((*it).get(), total);
         }
     }
 
-    inline void build_time_stat(const std::vector<core::helper::AdvancedTimer::Record> & records,TimeStat & fullstat) {
 
+    inline TimeStat * getChild(const std::string & label,TimeStat * stat) {
+        for (auto it=stat->m_childs.cbegin();it!=stat->m_childs.cend();it++) {
+            if ((*it)->label == label) {
+                return (*it).get();
+            }
+        }
+
+        TimeStat::SPtr child = TimeStat::SPtr(new TimeStat());
+        child->m_ell_total = 0;
+        child->m_max = std::numeric_limits<double>::min();
+        child->m_min = std::numeric_limits<double>::max();
+        child->nb_call = 0;
+        child->level = stat->level+1;
+        child->label = label;
+        child->parent = stat;
+        stat->m_childs.push_back(child);
+
+//        std::cout << "CHILD : " << child->label << " : " << child->level << " : " << stat->label << std::endl;
+        return child.get();
+    }
+
+    inline TimeStat * addChildLevel(const core::helper::AdvancedTimer::Record & record,TimeStat * parent) {
+        double duration = std::chrono::duration_cast<std::chrono::microseconds>(record.end_time - record.start_time).count() / 1000.0;
+
+        TimeStat * child = getChild(record.label,parent);
+
+        child->m_ell_total += duration;
+        child->nb_call++;
+
+        if (duration>child->m_max) child->m_max = duration;
+        if (duration<child->m_min) child->m_min = duration;
+
+        return child;
+    }
+
+    inline void build_time_stat(const std::vector<core::helper::AdvancedTimer::Record> & records,double total, TimeStat & fullstat) {
         TimeStat * stat = &fullstat;
-        stat->last_begin = std::numeric_limits<unsigned>::max();
+        stat->label = "Main";
         stat->parent = NULL;
-        stat->nb_call = 0;
+        stat->nb_call = 1;
+        stat->level = -1;
+        stat->m_ell_total = total;
 
         for (unsigned i=0;i<records.size();i++) {
-            if (records[i].type == core::helper::AdvancedTimer::BEGIN) {
-                std::string label(records[i].label);
+            auto it_filter = d_filer.getValue().find(records[i].label);
+            if (it_filter!=d_filer.getValue().cend())  continue;
+            if (records[i].type != core::helper::AdvancedTimer::TIMER) continue;
+            if (! records[i].valid) continue;
+//            if ((int) records[i].level<m_min_level) continue;
 
-                TimeStat::SPtr child;
-                auto it = stat->m_map.find(label);
-                if (it==stat->m_map.cend()) {
-                    child = TimeStat::SPtr(new TimeStat());
-                    stat->m_map[label] = child;
-                    child->parent=stat;
-                    child->m_ell_total = 0;
-                    child->nb_call = 0;
-                    child->m_max = std::numeric_limits<double>::min();
-                    child->m_min = std::numeric_limits<double>::max();
-                } else {
-                    child = it->second;
-                }
+//            std::cout << "RECORD " << i << " | " << records[i].label << " : " << records[i].level << " | " << stat->level << std::endl;
 
-                stat->m_map[label] = child;
-                stat = child.get();
-                stat->last_begin = i;
-            } else if (records[i].type == core::helper::AdvancedTimer::END)  {
-                if ((stat->last_begin!=std::numeric_limits<unsigned>::max())) {
-                    if (std::string(records[i].label) != std::string(records[stat->last_begin].label)) {
-                        std::cerr << "Wrong label begin = " << records[stat->last_begin].label  << " end = " << records[i].label << std::endl;
-                    }
+            while ((int) records[i].level < stat->level+1 &&
+                   stat->parent != NULL)  stat = stat->parent;
 
-                    double ell = std::chrono::duration_cast<std::chrono::microseconds>(records[i].start - records[stat->last_begin].start).count()/ 1000.0;;
-
-                    stat->nb_call++;
-                    stat->m_ell_total += ell;
-                    if (ell>stat->m_max) stat->m_max = ell;
-                    if (ell<stat->m_min) stat->m_min = ell;
-
-                    stat->last_begin = std::numeric_limits<unsigned>::max();
-                }
-
-                if (stat->parent==NULL) continue;
-                stat = stat->parent;
-            }
+            stat = addChildLevel(records[i],stat);
         }
     }
 
-    void inline draw_table(const std::vector<core::helper::AdvancedTimer::Record> & records,const core::helper::AdvancedTimer::Time_t & start, TimeStat & stat) {
+    void inline draw_table(const std::vector<core::helper::AdvancedTimer::Record> & records,const core::helper::AdvancedTimer::Time_t & start,const core::helper::AdvancedTimer::Time_t & end) {
         ImGui::BeginTable(" ",8,ImGuiTableFlags_BordersInnerV|ImGuiTableFlags_BordersOuterV);
         ImGui::TableHeadersRow();
 
@@ -541,21 +561,30 @@ public:
         ImGui::TableSetColumnIndex(7);
         ImGui::Text("Name");
 
-
-        stat.m_ell_total = 0;
-        if (! records.empty()) {
-            stat.m_ell_total = std::chrono::duration_cast<std::chrono::microseconds>(records[records.size()-1].start - start).count()/ 1000.0;
-        }
+        double ell_total = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
+        ell_total *= 1.0 / 1000.0;
+//        stat.m_ell_total = duration;
+//        if (! records.empty()) {
+//            stat.m_ell_total = std::chrono::duration_cast<std::chrono::microseconds>(records[records.size()-1].start_time - start).count()/ 1000.0;
+//        }
 
         double ell_in_ms = 0.0;
-        for (auto it = stat.m_map.begin();it != stat.m_map.end();it++) {
-            ell_in_ms += it->second->m_ell_total;
+        for (unsigned i=0;i<records.size();i++) {
+            if (records[i].type != core::helper::AdvancedTimer::TIMER) continue;
+            if (records[i].level != 0) continue;
+            if (! records[i].valid) continue;
+            ell_in_ms += std::chrono::duration_cast<std::chrono::microseconds>(records[i].end_time - records[i].start_time).count();
         }
+        ell_in_ms *= 1.0 / 1000.0;
+
 
 //        std::cout << stat->ellTotal()  << std::endl;
 //		double elapsed = 0;
         std::string maxDepth("");
-        printTableLineStat(&stat, 0 , maxDepth);
+
+        TimeStat stat;
+        build_time_stat(records,ell_total, stat);
+        printTableLineStat(&stat, ell_total);
 
         ImGui::TableSetColumnWidth(0,std::max(ImGui::CalcTextSize(maxDepth.c_str()).x,ImGui::CalcTextSize("Level").x));
         ImGui::TableSetColumnWidth(1,ImGui::CalcTextSize("Nb call").x);
@@ -576,12 +605,12 @@ public:
 
 
         ImGui::TableSetColumnIndex(0);
-        ImGui::Text("TOTAL TIME : %.2f",stat.m_ell_total);
+        ImGui::Text("TOTAL TIME : %.2f",ell_total);
         ImGui::TableSetColumnIndex(1);
-        ImGui::Text("IDLE TIME : %.2f",stat.m_ell_total - ell_in_ms);
+        ImGui::Text("IDLE TIME : %.2f",ell_total - ell_in_ms);
         ImGui::TableSetColumnIndex(2);
 
-        ImGui::Text("PERCENT IDLE : %.2f",(1.0 - (ell_in_ms/stat.m_ell_total))*100);
+        ImGui::Text("PERCENT IDLE : %.2f",(1.0 - (ell_in_ms/ell_total))*100);
 
         ImGui::TableSetColumnIndex(3);
         ImGuiIO& io = ImGui::GetIO();
@@ -589,61 +618,6 @@ public:
         ImGui::EndTable();
     }
 
-//    void inline draw_table_Val(const std::map<std::string, assist::core::helper::AdvancedTimer::ValStat::SPtr > * val) {
-//        ImGui::BeginTable(" ",5,ImGuiTableFlags_BordersInnerV|ImGuiTableFlags_BordersOuterV);
-//        ImGui::TableHeadersRow();
-
-//        ImGui::TableSetColumnIndex(0);
-//        ImGui::Text("    Min    ");
-//        ImGui::TableSetColumnIndex(1);
-//        ImGui::Text("    Max    ");
-//        ImGui::TableSetColumnIndex(2);
-//        ImGui::Text("    Mean    ");
-//        ImGui::TableSetColumnIndex(3);
-//        ImGui::Text("    Dev    ");
-//        ImGui::TableSetColumnIndex(4);
-//        ImGui::Text("    Name    ");
-
-//        printVal(val);
-
-//        ImGui::TableSetColumnWidth(0,ImGui::CalcTextSize("    Min    ").x);
-//        ImGui::TableSetColumnWidth(1,ImGui::CalcTextSize("    Max    ").x);
-//        ImGui::TableSetColumnWidth(2,ImGui::CalcTextSize("    Mean    ").x);
-//        ImGui::TableSetColumnWidth(3,ImGui::CalcTextSize("    Dev    ").x);
-//        ImGui::TableSetColumnWidth(3,ImGui::CalcTextSize("    Name    ").x);
-
-
-//        ImGui::EndTable();
-//    }
-
-//    void printVal(const std::map<std::string, assist::core::helper::AdvancedTimer::ValStat::SPtr > * val) {
-//        assist::core::helper::AdvancedTimer::ValStat::SPtr valStat;
-
-//        for (auto it = val->begin();it != val->end();it++) {
-//            valStat = it->second;
-
-//            if (valStat->m_num == 0) continue;
-
-//            ImGui::TableNextColumn();
-//            ImGui::TableSetColumnIndex(0);
-//            ImGui::Text("%f",valStat->m_min);
-
-//            ImGui::TableSetColumnIndex(1);
-//            ImGui::Text("%f", valStat->m_max);
-
-//            ImGui::TableSetColumnIndex(2);
-//            double mean;
-//            if (valStat->m_num != 0) mean = valStat->m_vtotal/valStat->m_num;
-//            else mean = -1.0;
-//            ImGui::Text("%f", mean);
-
-//            ImGui::TableSetColumnIndex(3);
-//            ImGui::Text("%f", sqrt(valStat->m_vtotal2/valStat->m_num - mean*mean));
-
-//            ImGui::TableSetColumnIndex(4);
-//            ImGui::Text("%s", it->first.c_str());
-//        }
-//    }
 
 private:
     bool m_autofit;
@@ -651,10 +625,11 @@ private:
     bool m_show_prev;
     bool m_draw_graph;
     bool m_draw_filter;
-    int m_min,m_max;
+    int m_min_level,m_max_level;
 
     std::set<std::string> m_keys_filter;
     std::thread::id m_selected_id;
+    assist::core::helper::AdvancedTimer::Time_t m_end_prof;
 
 };
 
