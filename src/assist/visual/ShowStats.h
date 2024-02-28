@@ -162,7 +162,7 @@ public:
         assist::core::helper::Scheduler::removeScheduler(record);
     }
 
-    void draw() override {
+    void draw(MainWindow *) override {
         ImGui::Text("Scheduler FPS = %d",core::helper::Scheduler::getFPS());
 //        ImGui::SameLine();
 //        ImGui::Text("  |  Completed timelines = %d",core::helper::AdvancedTimer::getCounter());
