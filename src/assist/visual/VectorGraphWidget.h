@@ -28,10 +28,18 @@ public:
             endEdit();
         }
 
+        ImGui::SameLine();
+        bool b = data->getType() == core::VectorGraph<T>::GRAPH_CONTINUE;
+        if (ImGui::Checkbox("Continue",&b)) {
+            if (b) beginEdit<core::VectorGraph<T>>()->setType(core::VectorGraph<T>::GRAPH_CONTINUE);
+            else beginEdit<core::VectorGraph<T>>()->setType(core::VectorGraph<T>::GRAPH_CLEAR);
+            endEdit();
+        }
+
         if (ImPlot::BeginPlot("Timeline")) {
 //            ImPlotAxisFlags xflags = ImPlotAxisFlags_NoLabel;
 
-//            ImPlot::SetupAxes("X","Y",xflags,ImPlotAxisFlags_AutoFit|ImPlotAxisFlags_NoTickMarks|ImPlotAxisFlags_NoGridLines|ImPlotAxisFlags_NoLabel|ImPlotAxisFlags_NoTickLabels);
+            ImPlot::SetupAxes("X","Y",0,ImPlotAxisFlags_AutoFit);
 //            ImPlot::SetupAxisLimitsConstraints(ImAxis_X1, 0, freq);
 //            ImPlot::SetupLegend(ImPlotLocation_East, ImPlotLegendFlags_NoButtons);
 
