@@ -36,6 +36,14 @@ public:
             endEdit();
         }
 
+        ImGui::SameLine();
+        if (ImGui::Button("dump")) {
+            for (unsigned i=0;i<data->getMaxValues();i++) {
+                std::cout << i << "=" << data->values()[i] << std::endl;
+            }
+        }
+
+
         if (ImPlot::BeginPlot("Timeline")) {
 //            ImPlotAxisFlags xflags = ImPlotAxisFlags_NoLabel;
 
@@ -47,6 +55,7 @@ public:
 
             ImPlot::EndPlot();
         }
+
     }
 
 
