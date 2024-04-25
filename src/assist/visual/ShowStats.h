@@ -16,6 +16,7 @@
 #include <assist/core/helper/Scheduler.h>
 #include <implot.h>
 #include <assist/core/type/vector.h>
+#include <fstream>
 
 namespace assist::visual {
 
@@ -147,6 +148,8 @@ public:
     void startRecordingTimer(const assist::core::helper::AdvancedTimer::TimerRecord * record) {
 //        record->clear();
 
+        m_dataToExport.clear();
+
         if (! assist::core::helper::Scheduler::hasSchedulingData(record)) {
             assist::core::helper::Scheduler::addScheduler(record,"Timer Swap", [this,record](){
                 if (record->isActivated()) record->swap();
@@ -210,7 +213,21 @@ public:
             if (b) {
                 records.activate();
                 startRecordingTimer(&records);
-            } else records.desactivate();
+            } else {
+                records.desactivate();
+
+                if (m_exportData && m_dataToExport.size()>0) {
+                    exportStats();
+                    m_dataToExport.clear();
+                }
+            }
+        }
+
+        if (!b) {
+            if (m_exportData && m_dataToExport.size()>0) {
+                exportStats();
+                m_dataToExport.clear();
+            }
         }
 
         ImGui::SameLine();
@@ -233,6 +250,10 @@ public:
         if (ImGui::Button("Filter")) {
             m_draw_filter=!m_draw_filter;
         }
+
+        ImGui::SameLine();
+        ImGui::Checkbox("Export data",&m_exportData);
+
 
         unsigned id = (m_show_prev) ? records.getNotIdWork() : records.getIdWork();
 
@@ -314,6 +335,7 @@ public:
 
 
         draw_table(show_records,start,m_end_prof);
+
 
 //        ImGui::Separator();
 
@@ -503,7 +525,12 @@ public:
     }
 
     inline TimeStat * addChildLevel(const core::helper::AdvancedTimer::Record & record,TimeStat * parent) {
+
         double duration = std::chrono::duration_cast<std::chrono::microseconds>(record.end_time - record.start_time).count() / 1000.0;
+
+        if (m_exportData) {
+            m_dataToExport[record.label].push_back(duration);
+        }
 
         TimeStat * child = getChild(record.label,parent);
 
@@ -618,6 +645,44 @@ public:
         ImGui::EndTable();
     }
 
+    void exportStats() {
+        std::cout << "inside exportStats" << std::endl;
+        namespace fs = std::filesystem;
+
+        std::string filenamePy = "./Exported_Stats.py";
+        std::ofstream myfile;
+        myfile.open(filenamePy);
+        myfile << "labels = [" << std::endl;
+
+
+        // First writing a list of labels
+        for (auto it=m_dataToExport.cbegin(); it!=m_dataToExport.cend(); ) {
+            myfile << (*it).first.c_str();
+            it++;
+            if (it!=m_dataToExport.cend()) myfile << " , ";
+        }
+        myfile << "]" << std::endl;
+        myfile << std::endl;
+
+        // Then writing a list of lists of data, related to the labels
+        myfile << "data = [" << std::endl;
+        for (auto it=m_dataToExport.cbegin(); it!=m_dataToExport.cend(); ) {
+            myfile << "[";
+            for (unsigned i=0; i<(*it).second.size()-1; i++) {
+                myfile << (*it).second[i] << " , ";
+            }
+            myfile << (*it).second[(*it).second.size()-1] << "]";
+
+            it++;
+            if (it!=m_dataToExport.cend()) myfile << " , ";
+        }
+        myfile << "]" << std::endl;
+
+        myfile.close();
+
+        std::cout << "data exported" << std::endl;
+    }
+
 
 private:
     bool m_autofit;
@@ -625,11 +690,13 @@ private:
     bool m_show_prev;
     bool m_draw_graph;
     bool m_draw_filter;
+    bool m_exportData;
     int m_min_level,m_max_level;
 
     std::set<std::string> m_keys_filter;
     std::thread::id m_selected_id;
     assist::core::helper::AdvancedTimer::Time_t m_end_prof;
+    std::map<std::string,std::vector<double>> m_dataToExport;
 
 };
 
