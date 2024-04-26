@@ -213,20 +213,16 @@ public:
             if (b) {
                 records.activate();
                 startRecordingTimer(&records);
-            } else {
-                records.desactivate();
-
-                if (m_exportData && m_dataToExport.size()>0) {
-                    exportStats();
-                    m_dataToExport.clear();
-                }
-            }
+            } else records.desactivate();
         }
 
         if (!b) {
             if (m_exportData && m_dataToExport.size()>0) {
                 exportStats();
+                std::cout << "size m_dataToExport : " << m_dataToExport.size() << std::endl;
                 m_dataToExport.clear();
+                std::cout << "AFTER size m_dataToExport : " << m_dataToExport.size() << std::endl;
+                m_exportData = false;
             }
         }
 
@@ -253,6 +249,15 @@ public:
 
         ImGui::SameLine();
         ImGui::Checkbox("Export data",&m_exportData);
+
+        char* vecExportFileOptions[]{"","MOR","asyncPrecond","asyncPrecond_IsoDOFs","asyncPrecond_IsoDOFs_MOR"};
+//        m_idx_exportFileOption = 0;
+        ImGui::SameLine();
+        ImGui::PushItemWidth(150);
+        if (ImGui::Combo("Scene context",&m_idx_exportFileOption,vecExportFileOptions,5)) {
+            m_exportFileOption = *(vecExportFileOptions + m_idx_exportFileOption);
+        }
+        ImGui::PopItemWidth();
 
 
         unsigned id = (m_show_prev) ? records.getNotIdWork() : records.getIdWork();
@@ -485,6 +490,10 @@ public:
 
             ImGui::Text("%0.2f", ell);
             ImGui::TableSetColumnIndex(4);
+            if (m_exportData) {
+                m_dataToExport[stat->label].push_back(ell);
+//                std::cout << "stat->label : " << stat->label << "    nbcall : " << nbcall << std::endl;
+            }
 
             ImGui::Text("%0.2f", max);
             ImGui::TableSetColumnIndex(5);
@@ -528,9 +537,9 @@ public:
 
         double duration = std::chrono::duration_cast<std::chrono::microseconds>(record.end_time - record.start_time).count() / 1000.0;
 
-        if (m_exportData) {
-            m_dataToExport[record.label].push_back(duration);
-        }
+//        if (m_exportData) {
+//            m_dataToExport[record.label].push_back(duration);
+//        }
 
         TimeStat * child = getChild(record.label,parent);
 
@@ -649,15 +658,15 @@ public:
         std::cout << "inside exportStats" << std::endl;
         namespace fs = std::filesystem;
 
-        std::string filenamePy = "./Exported_Stats.py";
+        std::string filenamePy = "./Exported_Stats_" + std::string(m_exportFileOption) + ".py";
         std::ofstream myfile;
         myfile.open(filenamePy);
-        myfile << "labels = [" << std::endl;
+        myfile << "labels_" << std::string(m_exportFileOption) << " = [" << std::endl;
 
 
         // First writing a list of labels
         for (auto it=m_dataToExport.cbegin(); it!=m_dataToExport.cend(); ) {
-            myfile << (*it).first.c_str();
+            myfile <<  "'" << (*it).first.c_str() <<  "'";
             it++;
             if (it!=m_dataToExport.cend()) myfile << " , ";
         }
@@ -665,7 +674,7 @@ public:
         myfile << std::endl;
 
         // Then writing a list of lists of data, related to the labels
-        myfile << "data = [" << std::endl;
+        myfile << "data_" << std::string(m_exportFileOption) << " = [" << std::endl;
         for (auto it=m_dataToExport.cbegin(); it!=m_dataToExport.cend(); ) {
             myfile << "[";
             for (unsigned i=0; i<(*it).second.size()-1; i++) {
@@ -692,6 +701,8 @@ private:
     bool m_draw_filter;
     bool m_exportData;
     int m_min_level,m_max_level;
+    int m_idx_exportFileOption;
+    char * m_exportFileOption;
 
     std::set<std::string> m_keys_filter;
     std::thread::id m_selected_id;
