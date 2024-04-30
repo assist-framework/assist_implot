@@ -31,6 +31,7 @@ struct TimeStat {
     unsigned nb_call;
     int level;
     std::string label;
+    std::vector<double> m_duration;
     TimeStat * parent;
 };
 
@@ -457,7 +458,7 @@ public:
         }
     }
 
-    void printTableLineStat(const TimeStat * stat, double total) {
+    void printTableLineStat(/*const*/ TimeStat * stat, double total) {
         auto it_filter = d_filer.getValue().find(stat->label);
         if (it_filter!=d_filer.getValue().cend()) return;
 
@@ -491,8 +492,11 @@ public:
             ImGui::Text("%0.2f", ell);
             ImGui::TableSetColumnIndex(4);
             if (m_exportData) {
-                m_dataToExport[stat->label].push_back(ell);
-//                std::cout << "stat->label : " << stat->label << "    nbcall : " << nbcall << std::endl;
+                if (m_dataToExport[stat->label].size() == 0) {
+                    m_dataToExport[stat->label].push_back(stat->m_duration[stat->m_duration.size()-1]);
+                } else {
+                    m_dataToExport[stat->label][m_dataToExport[stat->label].size()-1] += stat->m_duration[stat->m_duration.size()-1];
+                }
             }
 
             ImGui::Text("%0.2f", max);
@@ -537,13 +541,10 @@ public:
 
         double duration = std::chrono::duration_cast<std::chrono::microseconds>(record.end_time - record.start_time).count() / 1000.0;
 
-//        if (m_exportData) {
-//            m_dataToExport[record.label].push_back(duration);
-//        }
-
         TimeStat * child = getChild(record.label,parent);
 
         child->m_ell_total += duration;
+        child->m_duration.push_back(duration);
         child->nb_call++;
 
         if (duration>child->m_max) child->m_max = duration;
@@ -559,6 +560,7 @@ public:
         stat->nb_call = 1;
         stat->level = -1;
         stat->m_ell_total = total;
+
 
         for (unsigned i=0;i<records.size();i++) {
             auto it_filter = d_filer.getValue().find(records[i].label);
@@ -618,6 +620,12 @@ public:
 //		double elapsed = 0;
         std::string maxDepth("");
 
+        if (m_exportData) {
+            for (auto iter=m_dataToExport.begin(); iter!=m_dataToExport.end(); iter++) {
+                (*iter).second.push_back(0.0);
+            }
+        }
+
         TimeStat stat;
         build_time_stat(records,ell_total, stat);
         printTableLineStat(&stat, ell_total);
@@ -662,7 +670,6 @@ public:
         std::ofstream myfile;
         myfile.open(filenamePy);
         myfile << "labels_" << std::string(m_exportFileOption) << " = [" << std::endl;
-
 
         // First writing a list of labels
         for (auto it=m_dataToExport.cbegin(); it!=m_dataToExport.cend(); ) {
