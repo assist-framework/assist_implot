@@ -150,6 +150,7 @@ public:
 //        record->clear();
 
         m_dataToExport.clear();
+        m_timeStepsToExport.clear();
 
         if (! assist::core::helper::Scheduler::hasSchedulingData(record)) {
             assist::core::helper::Scheduler::addScheduler(record,"Timer Swap", [this,record](){
@@ -494,8 +495,16 @@ public:
             if (m_exportData) {
                 if (m_dataToExport[stat->label].size() == 0) {
                     m_dataToExport[stat->label].push_back(stat->m_duration[stat->m_duration.size()-1]);
+                    m_timeStepsToExport[stat->label].push_back(stat->nb_call);
                 } else {
                     m_dataToExport[stat->label][m_dataToExport[stat->label].size()-1] += stat->m_duration[stat->m_duration.size()-1];
+
+                    if (m_timeStepsToExport[stat->label][m_timeStepsToExport[stat->label].size()-1] == 0) {
+                        m_timeStepsToExport[stat->label][m_timeStepsToExport[stat->label].size()-1] = stat->nb_call;
+                    }
+                    else if (m_timeStepsToExport[stat->label][m_timeStepsToExport[stat->label].size()-1] != stat->nb_call) {
+                        std::cerr << "Error in recorded time step" << std::endl;
+                    }
                 }
             }
 
@@ -621,8 +630,10 @@ public:
         std::string maxDepth("");
 
         if (m_exportData) {
-            for (auto iter=m_dataToExport.begin(); iter!=m_dataToExport.end(); iter++) {
+            auto itSteps=m_timeStepsToExport.begin();
+            for (auto iter=m_dataToExport.begin() ; iter!=m_dataToExport.end() && itSteps!=m_timeStepsToExport.end(); iter++, itSteps++) {
                 (*iter).second.push_back(0.0);
+                (*itSteps).second.push_back(0);
             }
         }
 
@@ -693,6 +704,24 @@ public:
             if (it!=m_dataToExport.cend()) myfile << " , ";
         }
         myfile << "]" << std::endl;
+        myfile << std::endl;
+
+
+        // Then writing the recorded "time steps" at which computations were performed
+        myfile << "steps_" << std::string(m_exportFileOption) << " = [" << std::endl;
+        for (auto it=m_timeStepsToExport.cbegin(); it!=m_timeStepsToExport.cend(); ) {
+            myfile << "[";
+            for (unsigned i=0; i<(*it).second.size()-1; i++) {
+                myfile << (*it).second[i] << " , ";
+            }
+            myfile << (*it).second[(*it).second.size()-1] << "]";
+
+            it++;
+            if (it!=m_timeStepsToExport.cend()) myfile << " , ";
+        }
+        myfile << "]" << std::endl;
+
+
 
         myfile.close();
 
@@ -715,6 +744,7 @@ private:
     std::thread::id m_selected_id;
     assist::core::helper::AdvancedTimer::Time_t m_end_prof;
     std::map<std::string,std::vector<double>> m_dataToExport;
+    std::map<std::string,std::vector<unsigned>> m_timeStepsToExport;
 
 };
 
