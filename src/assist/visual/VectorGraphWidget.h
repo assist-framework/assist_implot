@@ -9,31 +9,31 @@
 namespace assist::visual {
 
 template<class T>
-class VectorGraphWidget : public WidgetData {
+class VectorGraphWidget : public WidgetData<core::VectorGraph<T>> {
 public:
 
     VectorGraphWidget(core::BaseDataContainer::WPtr d)
-    : WidgetData(d) {}
+    : WidgetData<core::VectorGraph<T>>(d) {}
 
     unsigned getMinimumHeight() override { return 45; }
 
     void draw(float /*w*/, float /*h*/) override {
-        const core::VectorGraph<T> * data = getValue<core::VectorGraph<T>>();
+        const core::VectorGraph<T> * data = this->getValue();
         if (!data) return;
 
         int max_val = data->getMaxValues();
         if (ImGui::InputInt("Max value",&max_val)) {
             if (max_val<1) max_val = 1;
-            beginEdit<core::VectorGraph<T>>()->setMaxVal(max_val);
-            endEdit();
+            this->beginEdit()->setMaxVal(max_val);
+            this->endEdit();
         }
 
         ImGui::SameLine();
         bool b = data->getType() == core::VectorGraph<T>::GRAPH_CONTINUE;
         if (ImGui::Checkbox("Continue",&b)) {
-            if (b) beginEdit<core::VectorGraph<T>>()->setType(core::VectorGraph<T>::GRAPH_CONTINUE);
-            else beginEdit<core::VectorGraph<T>>()->setType(core::VectorGraph<T>::GRAPH_CLEAR);
-            endEdit();
+            if (b) this->beginEdit()->setType(core::VectorGraph<T>::GRAPH_CONTINUE);
+            else this->beginEdit()->setType(core::VectorGraph<T>::GRAPH_CLEAR);
+            this->endEdit();
         }
 
         ImGui::SameLine();
