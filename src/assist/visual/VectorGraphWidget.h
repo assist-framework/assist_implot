@@ -9,11 +9,11 @@
 namespace assist::visual {
 
 template<class T>
-class VectorGraphWidget : public WidgetData<core::VectorGraph<T>> {
+class VectorGraphWidget : public TBaseWidgetData<core::VectorGraph<T>> {
 public:
 
-    VectorGraphWidget(core::BaseDataContainer::WPtr d)
-    : WidgetData<core::VectorGraph<T>>(d) {}
+    VectorGraphWidget(core::Base::SPtr d)
+    : TBaseWidgetData<core::VectorGraph<T>>(d) {}
 
     unsigned getMinimumHeight() override { return 45; }
 
