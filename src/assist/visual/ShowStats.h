@@ -252,14 +252,14 @@ public:
         ImGui::SameLine();
         ImGui::Checkbox("Export data",&m_exportData);
 
-        char* vecExportFileOptions[]{"","MOR","asyncPrecond","asyncPrecond_IsoDOFs","asyncPrecond_IsoDOFs_MOR"};
+        // char* vecExportFileOptions[]{"","MOR","asyncPrecond","asyncPrecond_IsoDOFs","asyncPrecond_IsoDOFs_MOR"};
 //        m_idx_exportFileOption = 0;
-        ImGui::SameLine();
-        ImGui::PushItemWidth(150);
-        if (ImGui::Combo("Scene context",&m_idx_exportFileOption,vecExportFileOptions,5)) {
-            m_exportFileOption = *(vecExportFileOptions + m_idx_exportFileOption);
-        }
-        ImGui::PopItemWidth();
+        // ImGui::SameLine();
+        // ImGui::PushItemWidth(150);
+        // if (ImGui::Combo("Scene context",&m_idx_exportFileOption,vecExportFileOptions,5)) {
+        //     m_exportFileOption = *(vecExportFileOptions + m_idx_exportFileOption);
+        // }
+        // ImGui::PopItemWidth();
 
 
         unsigned id = (m_show_prev) ? records.getNotIdWork() : records.getIdWork();
