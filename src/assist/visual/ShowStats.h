@@ -417,7 +417,7 @@ public:
         double freq = d_ellapsed.getValue();
 
         ImGui::Checkbox("AutoFit##X", &m_autofit);ImGui::SameLine();
-        ImGui::Checkbox("Timeline", &m_timeline);
+        ImGui::Checkbox("Timeline##X", &m_timeline);
 
         if (ImPlot::BeginPlot("Timeline")) {
             ImPlotAxisFlags xflags = ImPlotAxisFlags_NoLabel;
@@ -425,14 +425,23 @@ public:
             float y[2] = { 0.0f, 0.0f };
 
             if (m_autofit) {
+                xflags |= ImPlotAxisFlags_AutoFit;
+            }
+
+
+            ImPlot::SetupAxes("X","Y",xflags,ImPlotAxisFlags_AutoFit|ImPlotAxisFlags_NoTickMarks|ImPlotAxisFlags_NoGridLines|ImPlotAxisFlags_NoLabel|ImPlotAxisFlags_NoTickLabels);
+            ImPlot::SetupAxisLimitsConstraints(ImAxis_X1, 0, freq);
+
+            
+
+            if (m_autofit) {
                 float autofit[2] = { 0.0f, (float) freq };
-                xflags|=ImPlotAxisFlags_AutoFit;
+                
 
                 ImPlot::PlotLine("",autofit,y,2);
             }
 
-            ImPlot::SetupAxes("X","Y",xflags,ImPlotAxisFlags_AutoFit|ImPlotAxisFlags_NoTickMarks|ImPlotAxisFlags_NoGridLines|ImPlotAxisFlags_NoLabel|ImPlotAxisFlags_NoTickLabels);
-            ImPlot::SetupAxisLimitsConstraints(ImAxis_X1, 0, freq);
+            
 //            ImPlot::SetupLegend(ImPlotLocation_East, ImPlotLegendFlags_NoButtons);
 
             if (m_timeline) {
