@@ -221,9 +221,7 @@ public:
         if (!b) {
             if (m_exportData && m_dataToExport.size()>0) {
                 exportStats();
-                std::cout << "size m_dataToExport : " << m_dataToExport.size() << std::endl;
                 m_dataToExport.clear();
-                std::cout << "AFTER size m_dataToExport : " << m_dataToExport.size() << std::endl;
                 m_exportData = false;
             }
         }
@@ -251,6 +249,7 @@ public:
 
         ImGui::SameLine();
         ImGui::Checkbox("Export data",&m_exportData);
+        m_exportData = false;
 
         // char* vecExportFileOptions[]{"","MOR","asyncPrecond","asyncPrecond_IsoDOFs","asyncPrecond_IsoDOFs_MOR"};
 //        m_idx_exportFileOption = 0;
@@ -512,7 +511,7 @@ public:
                         m_timeStepsToExport[stat->label][m_timeStepsToExport[stat->label].size()-1] = stat->nb_call;
                     }
                     else if (m_timeStepsToExport[stat->label][m_timeStepsToExport[stat->label].size()-1] != stat->nb_call) {
-                        std::cerr << "Error in recorded time step" << std::endl;
+//                        std::cerr << "Error in recorded time step   " << stat->label << std::endl;
                     }
                 }
             }
@@ -686,7 +685,17 @@ public:
         std::cout << "inside exportStats" << std::endl;
         namespace fs = std::filesystem;
 
-        std::string filenamePy = "./Exported_Stats_" + std::string(m_exportFileOption) + ".py";
+
+        std::string idstr;
+        auto & recordsMap = assist::core::helper::AdvancedTimer::getRecordsMap();
+
+        for (auto it=recordsMap.cbegin();it!=recordsMap.cend();it++) {
+            if (it->first == m_selected_id) {
+                idstr = it->second.getName();
+            }
+        }
+
+        std::string filenamePy = "./Exported_Stats_" + std::string(m_exportFileOption) + "_" + idstr + ".py";
         std::ofstream myfile;
         myfile.open(filenamePy);
         myfile << "labels_" << std::string(m_exportFileOption) << " = [" << std::endl;
