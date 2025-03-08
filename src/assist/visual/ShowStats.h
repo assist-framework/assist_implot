@@ -120,12 +120,12 @@ class ShowStats: public BaseCustomGUI {
 
 public:
 
-    Data<std::set<std::string> > d_filer;
-    Data<double> d_ellapsed;
+    Params<std::set<std::string> > d_filer;
+    Params<double> d_ellapsed;
 
     ShowStats()
-    : d_filer(initData(&d_filer,"filer","List of filter"))
-    , d_ellapsed(initData(&d_ellapsed, (double) 1000, "ellapsed","List of filter"))
+    : d_filer(initParams(&d_filer,"filer","List of filter"))
+    , d_ellapsed(initParams(&d_ellapsed, (double) 1000, "ellapsed","List of filter"))
     , m_autofit(true)
     , m_timeline(true)
     , m_show_prev(false)
