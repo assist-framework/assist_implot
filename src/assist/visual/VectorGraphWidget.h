@@ -12,7 +12,7 @@ template<class T>
 class VectorGraphWidget : public TBaseWidgetData<core::VectorGraph<T>> {
 public:
 
-    VectorGraphWidget(core::DeleteNotifyer * d)
+    VectorGraphWidget(core::Base * d)
     : TBaseWidgetData<core::VectorGraph<T>>(d) {}
 
     unsigned getMinimumHeight() override { return 45; }
