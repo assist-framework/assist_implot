@@ -467,68 +467,82 @@ public:
         }
     }
 
-    void printTableLineStat(/*const*/ TimeStat * stat, double total) {
+    void printTableLineStat(TimeStat * stat, double total) {
         auto it_filter = d_filer.getValue().find(stat->label);
-        if (it_filter!=d_filer.getValue().cend()) return;
+        if (it_filter != d_filer.getValue().cend()) return;
 
         if ((int) stat->level >= m_min_level &&
             (int) stat->level <= m_max_level) {
-    //        if (stat->nb_call == 0) return;
-
-    //        double total = stat->m_ell_total;
 
             unsigned nbcall = stat->nb_call;
             double ell_in_ms = stat->m_ell_total;
-
             double ell = ell_in_ms / (double) nbcall;
             double max = stat->m_max;
 
             std::stringstream buffer;
             for (int i = 0; i < stat->level; i++) buffer << "|";
-            buffer<<stat->level;
+            buffer << stat->level;
 
-            ImGui::TableNextColumn();
+            // 🟦 Démarre une nouvelle ligne
+            ImGui::TableNextRow();
+
+            // 💡 Variable pour savoir si un des éléments est survolé
+            bool hovered = false;
+
             ImGui::TableSetColumnIndex(0);
-            ImGui::Text("%s",buffer.str().c_str());
+            ImGui::Text("%s", buffer.str().c_str());
+            hovered |= ImGui::IsItemHovered();
+
             ImGui::TableSetColumnIndex(1);
-
             ImGui::Text("%d", nbcall);
+            hovered |= ImGui::IsItemHovered();
+
             ImGui::TableSetColumnIndex(2);
-
             ImGui::Text("%0.2f", ell_in_ms);
+            hovered |= ImGui::IsItemHovered();
+
             ImGui::TableSetColumnIndex(3);
-
             ImGui::Text("%0.2f", ell);
+            hovered |= ImGui::IsItemHovered();
+
             ImGui::TableSetColumnIndex(4);
-            if (m_exportData) {
-                if (m_dataToExport[stat->label].size() == 0) {
-                    m_dataToExport[stat->label].push_back(stat->m_duration[stat->m_duration.size()-1]);
-                    m_timeStepsToExport[stat->label].push_back(stat->nb_call);
-                } else {
-                    m_dataToExport[stat->label][m_dataToExport[stat->label].size()-1] += stat->m_duration[stat->m_duration.size()-1];
-
-                    if (m_timeStepsToExport[stat->label][m_timeStepsToExport[stat->label].size()-1] == 0) {
-                        m_timeStepsToExport[stat->label][m_timeStepsToExport[stat->label].size()-1] = stat->nb_call;
-                    }
-                    else if (m_timeStepsToExport[stat->label][m_timeStepsToExport[stat->label].size()-1] != stat->nb_call) {
-//                        std::cerr << "Error in recorded time step   " << stat->label << std::endl;
-                    }
-                }
-            }
-
             ImGui::Text("%0.2f", max);
+            hovered |= ImGui::IsItemHovered();
+
             ImGui::TableSetColumnIndex(5);
-            ImGui::Text("%0.2f", (ell_in_ms / stat->parent->m_ell_total) * 100.0 );
+            ImGui::Text("%0.2f", (ell_in_ms / stat->parent->m_ell_total) * 100.0);
+            hovered |= ImGui::IsItemHovered();
 
             ImGui::TableSetColumnIndex(6);
-            ImGui::Text("%0.2f", (ell_in_ms / total) * 100.0 );
+            ImGui::Text("%0.2f", (ell_in_ms / total) * 100.0);
+            hovered |= ImGui::IsItemHovered();
 
             ImGui::TableSetColumnIndex(7);
             ImGui::Text("%s", stat->label.c_str());
+            hovered |= ImGui::IsItemHovered();
+
+            // 🎨 Si la ligne est survolée, on colore le fond
+            if (hovered) {
+                ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, IM_COL32(100, 100, 255, 80));
+            }
+
+            // Pour l'export éventuel
+            if (m_exportData) {
+                if (m_dataToExport[stat->label].size() == 0) {
+                    m_dataToExport[stat->label].push_back(stat->m_duration.back());
+                    m_timeStepsToExport[stat->label].push_back(stat->nb_call);
+                } else {
+                    m_dataToExport[stat->label].back() += stat->m_duration.back();
+
+                    if (m_timeStepsToExport[stat->label].back() == 0) {
+                        m_timeStepsToExport[stat->label].back() = stat->nb_call;
+                    }
+                }
+            }
         }
 
-        for (auto it = stat->m_childs.begin();it != stat->m_childs.end();it++) {
-            printTableLineStat((*it).get(), total);
+        for (auto &child : stat->m_childs) {
+            printTableLineStat(child.get(), total);
         }
     }
 
