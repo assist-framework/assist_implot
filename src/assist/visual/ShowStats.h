@@ -134,13 +134,12 @@ public:
         m_min_level = 0;
         m_max_level = 5;
         m_selected_id = std::thread::id();
-        #ifdef NOINPUT
+
         d_ellapsed.add_callback([this](){
             auto it = assist::core::helper::AdvancedTimer::getRecordsMap().find(m_selected_id);
             if (it == assist::core::helper::AdvancedTimer::getRecordsMap().cend()) return;
             startRecordingTimer(&it->second);
         });
-        #endif
     }
 
     virtual ~ShowStats() {
