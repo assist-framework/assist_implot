@@ -124,8 +124,8 @@ public:
     Params<double> d_ellapsed;
 
     ShowStats()
-    : d_filer(initParams(&d_filer,"filer","List of filter"))
-    , d_ellapsed(initParams(&d_ellapsed, (double) 1000, "ellapsed","List of filter"))
+    : d_filer(_init("filer","List of filter"))
+    , d_ellapsed(_init((double) 1000, "ellapsed","List of filter"))
     , m_autofit(true)
     , m_timeline(true)
     , m_show_prev(false)
