@@ -5,8 +5,7 @@
 namespace assist::visual {
 
 int defaultWidgets = WidgetFactory::RegisterClass()
-.add_widget<VectorGraphWidget<double>>()
-.add_widget<VectorGraphWidget<unsigned>>()
+.add_widget<VectorGraphWidget>()
 ;
 
 

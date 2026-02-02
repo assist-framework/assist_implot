@@ -1,64 +1,84 @@
 #pragma once
-#include <memory>
 
 #include <assist/core/model/Base.h>
 #include <assist/visual/widget/WidgetFactory.h>
 #include <assist/core/type/VectorGraph.h>
+
+#include <imgui.h>
 #include <implot.h>
 
 namespace assist::visual {
 
-template<class T>
-class VectorGraphWidget : public TBaseWidgetData<core::VectorGraph<T>> {
+class VectorGraphWidget : public TBaseWidgetData<core::VectorGraph> {
 public:
+    VectorGraphWidget(core::ConnectableData<core::VectorGraph>* d)
+        : TBaseWidgetData<core::VectorGraph>(d) {}
 
-    VectorGraphWidget(core::ConnectableData<core::VectorGraph<T>> *  d)
-    : TBaseWidgetData<core::VectorGraph<T>>(d) {}
-
-    unsigned getMinimumHeight() override { return 45; }
+    unsigned getMinimumHeight() override { return 80; }
 
     void draw(float /*w*/, float /*h*/) override {
-        const core::VectorGraph<T> * data = this->getValue();
-        if (!data) return;
+        const core::VectorGraph* data = this->getValue();
+        if (!data)
+            return;
 
-        int max_val = data->getMaxValues();
-        if (ImGui::InputInt("Max value",&max_val)) {
-            if (max_val<1) max_val = 1;
-            this->beginEdit()->setMaxVal(max_val);
-            this->endEdit();
-        }
-
-        ImGui::SameLine();
-        bool b = data->getType() == core::VectorGraph<T>::GRAPH_CONTINUE;
-        if (ImGui::Checkbox("Continue",&b)) {
-            if (b) this->beginEdit()->setType(core::VectorGraph<T>::GRAPH_CONTINUE);
-            else this->beginEdit()->setType(core::VectorGraph<T>::GRAPH_CLEAR);
-            this->endEdit();
-        }
-
-        ImGui::SameLine();
-        if (ImGui::Button("dump")) {
-            for (unsigned i=0;i<data->getMaxValues();i++) {
-                std::cout << i << "=" << data->values()[i] << std::endl;
-            }
-        }
-
-
-        if (ImPlot::BeginPlot("Timeline")) {
-//            ImPlotAxisFlags xflags = ImPlotAxisFlags_NoLabel;
-
-            ImPlot::SetupAxes("X","Y",0,ImPlotAxisFlags_AutoFit);
-//            ImPlot::SetupAxisLimitsConstraints(ImAxis_X1, 0, freq);
-//            ImPlot::SetupLegend(ImPlotLocation_East, ImPlotLegendFlags_NoButtons);
-
-            ImPlot::PlotLine("data",data->values(),data->count());
-
-            ImPlot::EndPlot();
-        }
-
+        drawControls(*data);
+        drawPlot(*data);
     }
 
+private:
+    void drawControls(const core::VectorGraph& data) {
+        int maxSize = static_cast<int>(data.maxSize());
+        if (ImGui::InputInt("Max values", &maxSize)) {
+            if (maxSize < 1) maxSize = 1;
+            auto edit = this->beginEdit();
+            edit->setMaxSize(static_cast<std::size_t>(maxSize));
+            this->endEdit();
+        }
 
+        ImGui::SameLine();
+
+        const char* modes[] = { "Clear periodic", "Circular", "Manual" };
+        int mode = static_cast<int>(data.mode());
+        if (ImGui::Combo("Mode", &mode, modes, IM_ARRAYSIZE(modes))) {
+            auto edit = this->beginEdit();
+            edit->setMode(static_cast<core::VectorGraph::Mode>(mode));
+            this->endEdit();
+        }
+
+        ImGui::SameLine();
+        if (ImGui::Button("Clear all")) {
+            auto edit = this->beginEdit();
+            edit->clearAll();
+            this->endEdit();
+        }
+    }
+
+    void drawPlot(const core::VectorGraph& data) {
+        if (!ImPlot::BeginPlot("VectorGraph Timeline", ImVec2(-1, 0)))
+            return;
+
+        ImPlot::SetupAxes("Samples", "Value", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+        ImPlot::SetupLegend(ImPlotLocation_East, ImPlotLegendFlags_NoButtons);
+
+        int colorIndex = 0;
+        for (const auto& [name, graph] : data.graphs()) {
+            if (graph.data.empty())
+                continue;
+
+            ImPlot::PushStyleColor(ImPlotCol_Line,
+                ImPlot::GetColormapColor(colorIndex++, ImPlotColormap_Deep));
+
+            ImPlot::PlotLine(
+                name.c_str(),
+                graph.data.data(),
+                static_cast<int>(graph.data.size())
+            );
+
+            ImPlot::PopStyleColor();
+        }
+
+        ImPlot::EndPlot();
+    }
 };
 
-}
+} // namespace assist::visual
