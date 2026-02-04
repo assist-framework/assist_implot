@@ -1,0 +1,3 @@
+[submodule "implot/implot"]
+	path = implot/implot
+	url = https://github.com/epezent/implot.git
