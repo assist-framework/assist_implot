@@ -65,16 +65,18 @@ private:
             if (graph.data.empty())
                 continue;
 
-            ImPlot::PushStyleColor(ImPlotCol_Line,
-                ImPlot::GetColormapColor(colorIndex++, ImPlotColormap_Deep));
+//            ImPlot:: Axes(
+            ImPlotSpec spec;
+            spec.LineColor = ImPlot::GetColormapColor(colorIndex++, ImPlotColormap_Deep);
+//            ImPlot::PushStyleColor(ImPlotCol_Line,
+//                ImPlot::GetColormapColor(colorIndex++, ImPlotColormap_Deep));
 
             ImPlot::PlotLine(
                 name.c_str(),
                 graph.data.data(),
-                static_cast<int>(graph.data.size())
-            );
+                graph.data.size(),1,0,spec);
 
-            ImPlot::PopStyleColor();
+//            ImPlot::PopStyleColor();
         }
 
         ImPlot::EndPlot();
