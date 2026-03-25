@@ -1,0 +1,179 @@
+{
+    "/home/hadrien/travail/Assist-dev/assist/visual/assist_implot/assist_implot/src/assist/visual/ShowStats.cpp": {
+        "factory": {
+            "add": {
+                "ShowStats": {
+                    "docs": [
+                        "ShowStats"
+                    ]
+                }
+            }
+        },
+        "file_timestamp": 1770278426,
+        "include_path": "assist/visual/ShowStats.cpp",
+        "module": "assist_implot"
+    },
+    "/home/hadrien/travail/Assist-dev/assist/visual/assist_implot/assist_implot/src/assist/visual/ShowStats.h": {
+        "classes": {
+            "ShowStats": {
+                "bases": [
+                    "BaseCustomGUI"
+                ],
+                "constructors": [
+                    {
+                        "base_calls": [],
+                        "initializers": [
+                            "d_filer(_init(\"filer\",\"List of filter\"))",
+                            "d_ellapsed(_init((double) 1000, \"ellapsed\",\"List of filter\"))",
+                            "m_autofit(true)",
+                            "m_timeline(true)",
+                            "m_show_prev(false)",
+                            "m_draw_graph(true)",
+                            "m_draw_filter(false)"
+                        ]
+                    }
+                ],
+                "members": {
+                    "d_ellapsed": {
+                        "type": "Params<double>"
+                    },
+                    "d_filer": {
+                        "type": "Params<std::set<std::string> >"
+                    },
+                    "m_autofit": {
+                        "type": "bool"
+                    },
+                    "m_dataToExport": {
+                        "type": "std::map<std::string,std::vector<double>>"
+                    },
+                    "m_draw_filter": {
+                        "type": "bool"
+                    },
+                    "m_draw_graph": {
+                        "type": "bool"
+                    },
+                    "m_end_prof": {
+                        "type": "assist::core::helper::AdvancedTimer::Time_t"
+                    },
+                    "m_exportData": {
+                        "type": "bool"
+                    },
+                    "m_idx_exportFileOption": {
+                        "type": "int"
+                    },
+                    "m_keys_filter": {
+                        "type": "std::set<std::string>"
+                    },
+                    "m_max_level": {
+                        "type": "int"
+                    },
+                    "m_min_level": {
+                        "type": "int"
+                    },
+                    "m_selected_id": {
+                        "type": "std::thread::id"
+                    },
+                    "m_show_prev": {
+                        "type": "bool"
+                    },
+                    "m_timeStepsToExport": {
+                        "type": "std::map<std::string,std::vector<unsigned>>"
+                    },
+                    "m_timeline": {
+                        "type": "bool"
+                    }
+                },
+                "methods": [
+                    "ShowStats()",
+                    "~ShowStats()",
+                    "void startRecordingTimer(const assist::core::helper::AdvancedTimer::TimerRecord * record)",
+                    "void stopRecordingTimer(const assist::core::helper::AdvancedTimer::TimerRecord * record)",
+                    "void draw(MainWindow *) override",
+                    "void print_plot(const core::helper::AdvancedTimer::Record & record, const core::helper::AdvancedTimer::Time_t & start_period)",
+                    "void draw_filter(const std::vector<core::helper::AdvancedTimer::Record> & stat)",
+                    "void draw_timeline(const std::vector<core::helper::AdvancedTimer::Record> & records,const core::helper::AdvancedTimer::Time_t & start,const core::helper::AdvancedTimer::Time_t & end)",
+                    "void printTableLineStat(TimeStat * stat, double total)",
+                    "TimeStat * getChild(const std::string & label,TimeStat * stat)",
+                    "TimeStat * addChildLevel(const core::helper::AdvancedTimer::Record & record,TimeStat * parent)",
+                    "void build_time_stat(const std::vector<core::helper::AdvancedTimer::Record> & records,double total, TimeStat & fullstat)",
+                    "void draw_table(const std::vector<core::helper::AdvancedTimer::Record> & records,const core::helper::AdvancedTimer::Time_t & start,const core::helper::AdvancedTimer::Time_t & end)",
+                    "void exportStats()"
+                ],
+                "namespace": "assist::visual"
+            },
+            "TimeStat": {
+                "members": {
+                    "label": {
+                        "type": "std::string"
+                    },
+                    "level": {
+                        "type": "int"
+                    },
+                    "m_childs": {
+                        "type": "std::vector<TimeStat::SPtr>"
+                    },
+                    "m_duration": {
+                        "type": "std::vector<double>"
+                    },
+                    "m_ell_total": {
+                        "type": "double"
+                    },
+                    "m_max": {
+                        "type": "float"
+                    },
+                    "m_min": {
+                        "type": "float"
+                    },
+                    "nb_call": {
+                        "type": "unsigned"
+                    }
+                },
+                "namespace": "assist::visual"
+            }
+        },
+        "factory": null,
+        "file_timestamp": 1770278426,
+        "include_path": "assist/visual/ShowStats.h",
+        "module": "assist_implot"
+    },
+    "/home/hadrien/travail/Assist-dev/assist/visual/assist_implot/assist_implot/src/assist/visual/VectorGraphWidget.cpp": {
+        "factory": {
+            "add_widget": {
+                "VectorGraphWidget": {
+                    "docs": []
+                }
+            }
+        },
+        "file_timestamp": 1770278426,
+        "include_path": "assist/visual/VectorGraphWidget.cpp",
+        "module": "assist_implot"
+    },
+    "/home/hadrien/travail/Assist-dev/assist/visual/assist_implot/assist_implot/src/assist/visual/VectorGraphWidget.h": {
+        "classes": {
+            "VectorGraphWidget": {
+                "bases": [
+                    "TBaseWidgetData<core::VectorGraph>"
+                ],
+                "constructors": [
+                    {
+                        "base_calls": [
+                            "TBaseWidgetData<core::VectorGraph>(d)"
+                        ],
+                        "initializers": []
+                    }
+                ],
+                "methods": [
+                    "VectorGraphWidget(core::ConnectableData<core::VectorGraph>* d)",
+                    "unsigned getMinimumHeight() override",
+                    "void draw(float , float ) override",
+                    "void drawControls(const core::VectorGraph& data)",
+                    "void drawPlot(const core::VectorGraph& data)"
+                ],
+                "namespace": "assist::visual"
+            }
+        },
+        "file_timestamp": 1771249289,
+        "include_path": "assist/visual/VectorGraphWidget.h",
+        "module": "assist_implot"
+    }
+}
