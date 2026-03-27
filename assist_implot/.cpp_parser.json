@@ -2,7 +2,7 @@
     "dependencies": "assist_core;assist_imgui;implot",
     "module": "assist_implot",
     "sources": {
-        "/home/hadrien/travail/Assist-dev/assist/visual/assist_implot/assist_implot/src/assist/visual/ShowStats.cpp": {
+        "src/assist/visual/ShowStats.cpp": {
             "factory": {
                 "add": {
                     "ShowStats": {
@@ -15,7 +15,7 @@
             "file_timestamp": 1770278426,
             "include_path": "assist/visual/ShowStats.cpp"
         },
-        "/home/hadrien/travail/Assist-dev/assist/visual/assist_implot/assist_implot/src/assist/visual/ShowStats.h": {
+        "src/assist/visual/ShowStats.h": {
             "classes": {
                 "ShowStats": {
                     "bases": [
@@ -88,7 +88,7 @@
             "file_timestamp": 1770278426,
             "include_path": "assist/visual/ShowStats.h"
         },
-        "/home/hadrien/travail/Assist-dev/assist/visual/assist_implot/assist_implot/src/assist/visual/VectorGraphWidget.cpp": {
+        "src/assist/visual/VectorGraphWidget.cpp": {
             "factory": {
                 "add_widget": {
                     "VectorGraphWidget": {
@@ -99,7 +99,7 @@
             "file_timestamp": 1770278426,
             "include_path": "assist/visual/VectorGraphWidget.cpp"
         },
-        "/home/hadrien/travail/Assist-dev/assist/visual/assist_implot/assist_implot/src/assist/visual/VectorGraphWidget.h": {
+        "src/assist/visual/VectorGraphWidget.h": {
             "classes": {
                 "VectorGraphWidget": {
                     "bases": [
