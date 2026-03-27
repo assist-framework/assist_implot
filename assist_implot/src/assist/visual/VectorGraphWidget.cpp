@@ -4,8 +4,8 @@
 
 namespace assist::visual {
 
-int defaultWidgets = WidgetFactory::RegisterClass()
-.add_widget<VectorGraphWidget>()
+int defaultWidgets = WidgetFactory::RegisterObject()
+.add<VectorGraphWidget>()
 ;
 
 
