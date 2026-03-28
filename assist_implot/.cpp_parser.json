@@ -3,16 +3,19 @@
     "module": "assist_implot",
     "sources": {
         "src/assist/visual/ShowStats.cpp": {
-            "factory": {
-                "add": {
-                    "ShowStats": {
-                        "docs": [
-                            "ShowStats"
-                        ]
-                    }
+            "factories": {
+                "CustomGUIFactory": {
+                    "RegisterClass": [
+                        {
+                            "class": "ShowStats",
+                            "params": [
+                                "\"ShowStats\""
+                            ]
+                        }
+                    ]
                 }
             },
-            "file_timestamp": 1770278426,
+            "file_timestamp": 1763160166,
             "include_path": "assist/visual/ShowStats.cpp"
         },
         "src/assist/visual/ShowStats.h": {
@@ -85,18 +88,21 @@
                     "namespace": "assist::visual"
                 }
             },
-            "file_timestamp": 1770278426,
+            "file_timestamp": 1769587557,
             "include_path": "assist/visual/ShowStats.h"
         },
         "src/assist/visual/VectorGraphWidget.cpp": {
-            "factory": {
-                "add_widget": {
-                    "VectorGraphWidget": {
-                        "docs": []
-                    }
+            "factories": {
+                "WidgetFactory": {
+                    "RegisterWidget": [
+                        {
+                            "class": "VectorGraphWidget",
+                            "params": []
+                        }
+                    ]
                 }
             },
-            "file_timestamp": 1770278426,
+            "file_timestamp": 1774702188,
             "include_path": "assist/visual/VectorGraphWidget.cpp"
         },
         "src/assist/visual/VectorGraphWidget.h": {
@@ -123,7 +129,7 @@
                     "namespace": "assist::visual"
                 }
             },
-            "file_timestamp": 1771249289,
+            "file_timestamp": 1771262315,
             "include_path": "assist/visual/VectorGraphWidget.h"
         }
     }
