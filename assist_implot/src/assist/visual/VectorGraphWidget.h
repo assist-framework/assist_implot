@@ -11,7 +11,7 @@ namespace assist::visual {
 
 class VectorGraphWidget : public TBaseWidgetData<core::VectorGraph> {
 public:
-    VectorGraphWidget(core::ConnectableData<core::VectorGraph>* d)
+    VectorGraphWidget(core::TBaseData<core::VectorGraph>* d)
         : TBaseWidgetData<core::VectorGraph>(d) {}
 
     unsigned getMinimumHeight() override { return 80; }
