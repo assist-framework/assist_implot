@@ -153,7 +153,7 @@ public:
         m_timeStepsToExport.clear();
 
         if (! assist::core::helper::Scheduler::hasSchedulingData(record)) {
-            assist::core::helper::Scheduler::addScheduler(record,"Timer Swap", [this,record](){
+            assist::core::helper::Scheduler::addScheduler(record,"Timer Swap", [record](){
                 if (record->isActivated()) record->swap();
             },d_ellapsed.getValue());
         } else {
@@ -769,7 +769,7 @@ private:
     bool m_draw_filter;
     bool m_exportData;
     int m_min_level,m_max_level;
-    int m_idx_exportFileOption;
+//    int m_idx_exportFileOption;
     char * m_exportFileOption;
 
     std::set<std::string> m_keys_filter;
