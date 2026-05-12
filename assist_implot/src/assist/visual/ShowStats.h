@@ -134,32 +134,10 @@ public:
         m_min_level = 0;
         m_max_level = 5;
         m_selected_id = std::thread::id();
-
-        d_ellapsed.add_callback([this](){
-            auto it = assist::core::helper::AdvancedTimer::getRecordsMap().find(m_selected_id);
-            if (it == assist::core::helper::AdvancedTimer::getRecordsMap().cend()) return;
-            startRecordingTimer(&it->second);
-        });
     }
 
     virtual ~ShowStats() {
         assist::core::helper::Scheduler::removeScheduler(this);
-    }
-
-    void startRecordingTimer(const assist::core::helper::AdvancedTimer::TimerRecord * record) {
-//        record->clear();
-
-        m_dataToExport.clear();
-        m_timeStepsToExport.clear();
-
-        if (! assist::core::helper::Scheduler::hasSchedulingData(record)) {
-            assist::core::helper::Scheduler::addScheduler(record,"Timer Swap", [record](){
-                if (record->isActivated()) record->swap();
-            },d_ellapsed.getValue());
-        } else {
-            assist::core::helper::Scheduler::SchedulingData * data = assist::core::helper::Scheduler::getSchedulingData(record);
-            data->m_desiredEllapsedTime = d_ellapsed.getValue();
-        }
     }
 
     void stopRecordingTimer(const assist::core::helper::AdvancedTimer::TimerRecord * record) {
@@ -167,10 +145,72 @@ public:
         assist::core::helper::Scheduler::removeScheduler(record);
     }
 
+    void collect_level_stats(
+        TimeStat* stat,
+        int target_level,
+        std::vector<TimeStat*>& out)
+    {
+        if (!stat)
+            return;
+
+        if (stat->level == target_level) {
+            out.push_back(stat);
+            return;
+        }
+
+        for (auto& child : stat->m_childs) {
+            collect_level_stats(child.get(), target_level, out);
+        }
+    }
+
+    void draw_pie_chart(TimeStat * root, int level) {
+        std::vector<const char*> labels;
+        std::vector<double> values;
+        std::vector<TimeStat*> stats;
+
+        labels.clear();
+        values.clear();
+        stats.clear();
+
+        collect_level_stats(root, level, stats);
+
+        for (auto* stat : stats) {
+
+            if (stat->m_ell_total <= 0.0)
+                continue;
+
+            labels.push_back(stat->label.c_str());
+            values.push_back(stat->m_ell_total);
+        }
+
+        if (labels.empty())
+            return;
+
+        if (ImPlot::BeginPlot(
+                "Profiler Pie",
+                ImVec2(300, 300),
+                ImPlotFlags_Equal |
+                ImPlotFlags_NoMouseText)) {
+
+            ImPlot::SetupLegend(ImPlotLocation_SouthWest);
+
+            ImPlot::PlotPieChart(
+                labels.data(),
+                values.data(),
+                (int)values.size(),
+                0.5,
+                0.5,
+                0.45,
+                "%.1f ms",
+                90.0
+            );
+
+            ImPlot::EndPlot();
+        }
+    }
+
     void draw(MainWindow *) override {
         ImGui::Text("Scheduler FPS = %d",core::helper::Scheduler::getFPS());
-//        ImGui::SameLine();
-//        ImGui::Text("  |  Completed timelines = %d",core::helper::AdvancedTimer::getCounter());
 
         bool main_activated = assist::core::helper::AdvancedTimer::isActivatedTimer();
         if (ImGui::Checkbox("Activate",&main_activated)) {
@@ -179,7 +219,6 @@ public:
         }
 
         if (!main_activated) return;
-
 
         auto & recordsMap = assist::core::helper::AdvancedTimer::getRecordsMap();
         unsigned item_current_idx = 0;
@@ -205,26 +244,35 @@ public:
         }
 
         auto it = assist::core::helper::AdvancedTimer::getRecordsMap().find(m_selected_id);
-        if (it == assist::core::helper::AdvancedTimer::getRecordsMap().cend()) return;
+        if (it == assist::core::helper::AdvancedTimer::getRecordsMap().end()) return;
 
-        const assist::core::helper::AdvancedTimer::TimerRecord & records = it->second;
+        assist::core::helper::AdvancedTimer::TimerRecord & records = assist::core::helper::AdvancedTimer::getRecords(m_selected_id);
+
+        auto t = core::helper::AdvancedTimer::getTime();
+        if (std::chrono::duration_cast<std::chrono::milliseconds>(t - m_last_draw).count() > d_ellapsed.getValue()) {
+            records.swap();
+            m_last_draw = t;
+        }
 
         ImGui::SameLine();
         bool b = records.isActivated();
         if (ImGui::Checkbox("Update",&b)) {
             if (b) {
                 records.activate();
-                startRecordingTimer(&records);
+                m_dataToExport.clear();
+                m_timeStepsToExport.clear();
             } else records.desactivate();
         }
 
-        if (!b) {
-            if (m_exportData && m_dataToExport.size()>0) {
-                exportStats();
-                m_dataToExport.clear();
-                m_exportData = false;
-            }
-        }
+        records.compress();
+
+        // if (!b) {
+        //     if (m_exportData && m_dataToExport.size()>0) {
+        //         exportStats();
+        //         m_dataToExport.clear();
+        //         m_exportData = false;
+        //     }
+        // }
 
         ImGui::SameLine();
         ImGui::Checkbox("Show graph",&m_draw_graph);
@@ -247,19 +295,9 @@ public:
             m_draw_filter=!m_draw_filter;
         }
 
-        ImGui::SameLine();
-        ImGui::Checkbox("Export data",&m_exportData);
-        m_exportData = false;
-
-        // char* vecExportFileOptions[]{"","MOR","asyncPrecond","asyncPrecond_IsoDOFs","asyncPrecond_IsoDOFs_MOR"};
-//        m_idx_exportFileOption = 0;
         // ImGui::SameLine();
-        // ImGui::PushItemWidth(150);
-        // if (ImGui::Combo("Scene context",&m_idx_exportFileOption,vecExportFileOptions,5)) {
-        //     m_exportFileOption = *(vecExportFileOptions + m_idx_exportFileOption);
-        // }
-        // ImGui::PopItemWidth();
-
+        // ImGui::Checkbox("Export data",&m_exportData);
+        // m_exportData = false;
 
         unsigned id = (m_show_prev) ? records.getNotIdWork() : records.getIdWork();
 
@@ -269,7 +307,9 @@ public:
         if (m_show_prev) {
             long ell = d_ellapsed.getValue();
             m_end_prof = records.getStartPeriod(id) + std::chrono::milliseconds(ell);
-        } else if (b) m_end_prof = assist::core::helper::AdvancedTimer::getTime();
+        } else {
+            if (b) m_end_prof = assist::core::helper::AdvancedTimer::getTime();
+        }
 
 //        const core::helper::AdvancedTimer::TimeStat * stat;
 //        if (m_show_prev) stat = &assist::core::helper::AdvancedTimer::getLast();
@@ -326,7 +366,32 @@ public:
         }
 
 
+
+        double ell_total = std::chrono::duration_cast<std::chrono::microseconds>(m_end_prof - start).count();
+        ell_total *= 1.0 / 1000.0;
+//        stat.m_ell_total = duration;
+//        if (! records.empty()) {
+//            stat.m_ell_total = std::chrono::duration_cast<std::chrono::microseconds>(records[records.size()-1].start_time - start).count()/ 1000.0;
+//        }
+
+        double ell_in_ms = 0.0;
+        for (unsigned i=0;i<show_records.size();i++) {
+            if (show_records[i].type != core::helper::AdvancedTimer::TIMER) continue;
+            if (show_records[i].level != 0) continue;
+            if (! show_records[i].valid) continue;
+            ell_in_ms += std::chrono::duration_cast<std::chrono::microseconds>(show_records[i].end_time - show_records[i].start_time).count();
+        }
+        ell_in_ms *= 1.0 / 1000.0;
+
+        TimeStat m_stat;
+        build_time_stat(show_records,ell_total, m_stat);
+
         if (m_draw_graph) {
+            ImGui::Checkbox("AutoFit##X", &m_autofit);ImGui::SameLine();
+            ImGui::Checkbox("Timeline##X", &m_timeline);
+
+            draw_pie_chart(&m_stat,0);
+            ImGui::SameLine();
             draw_timeline(show_records,start,m_end_prof);
             ImGui::Separator();
         }
@@ -340,7 +405,7 @@ public:
         ImGui::PopItemWidth();
 
 
-        draw_table(show_records,start,m_end_prof);
+        draw_table(ell_total,ell_in_ms,m_stat);
 
 
 //        ImGui::Separator();
@@ -415,10 +480,7 @@ public:
 
         double freq = d_ellapsed.getValue();
 
-        ImGui::Checkbox("AutoFit##X", &m_autofit);ImGui::SameLine();
-        ImGui::Checkbox("Timeline##X", &m_timeline);
-
-        if (ImPlot::BeginPlot("Timeline")) {
+        if (ImPlot::BeginPlot("Timeline",ImVec2(ImGui::GetContentRegionAvail().x, 300),ImPlotFlags_NoInputs)) {
             ImPlotAxisFlags xflags = ImPlotAxisFlags_NoLabel;
 
             float y[2] = { 0.0f, 0.0f };
@@ -467,78 +529,103 @@ public:
         }
     }
 
-    void printTableLineStat(TimeStat * stat, double total) {
+    void printTableLineStat(const TimeStat * stat, double total) {
         auto it_filter = d_filer.getValue().find(stat->label);
-        if (it_filter != d_filer.getValue().cend()) return;
+        if (it_filter != d_filer.getValue().cend())
+            return;
 
-        if ((int) stat->level >= m_min_level &&
-            (int) stat->level <= m_max_level) {
+        if ((int)stat->level >= m_min_level &&
+            (int)stat->level <= m_max_level) {
 
             unsigned nbcall = stat->nb_call;
             double ell_in_ms = stat->m_ell_total;
-            double ell = ell_in_ms / (double) nbcall;
+            double ell = ell_in_ms / (double)nbcall;
             double max = stat->m_max;
 
             std::stringstream buffer;
-            for (int i = 0; i < stat->level; i++) buffer << "|";
+            for (int i = 0; i < stat->level; i++)
+                buffer << "|";
+
             buffer << stat->level;
 
-            // 🟦 Démarre une nouvelle ligne
+            // Nouvelle ligne
             ImGui::TableNextRow();
 
-            // 💡 Variable pour savoir si un des éléments est survolé
-            bool hovered = false;
-
+            // IMPORTANT :
+            // crée une zone hoverable sur toute la ligne
             ImGui::TableSetColumnIndex(0);
+
+            ImGuiSelectableFlags flags =
+                ImGuiSelectableFlags_SpanAllColumns |
+                ImGuiSelectableFlags_AllowOverlap;
+
+            bool selected = false;
+
+            ImGui::Selectable(
+                ("##row_" + stat->label + std::to_string(stat->level)).c_str(),
+                &selected,
+                flags,
+                ImVec2(0, 0)
+            );
+
+            bool hovered = ImGui::IsItemHovered();
+
+            // Couleur hover
+            if (hovered) {
+                ImGui::TableSetBgColor(
+                    ImGuiTableBgTarget_RowBg0,
+                    IM_COL32(80, 120, 255, 60)
+                );
+            }
+
+            ImGui::SameLine();
+            // ---- Colonnes ----
+
+            // ImGui::TableSetColumnIndex(0);
             ImGui::Text("%s", buffer.str().c_str());
-            hovered |= ImGui::IsItemHovered();
 
             ImGui::TableSetColumnIndex(1);
             ImGui::Text("%d", nbcall);
-            hovered |= ImGui::IsItemHovered();
 
             ImGui::TableSetColumnIndex(2);
             ImGui::Text("%0.2f", ell_in_ms);
-            hovered |= ImGui::IsItemHovered();
 
             ImGui::TableSetColumnIndex(3);
             ImGui::Text("%0.2f", ell);
-            hovered |= ImGui::IsItemHovered();
 
             ImGui::TableSetColumnIndex(4);
             ImGui::Text("%0.2f", max);
-            hovered |= ImGui::IsItemHovered();
 
             ImGui::TableSetColumnIndex(5);
-            ImGui::Text("%0.2f", (ell_in_ms / stat->parent->m_ell_total) * 100.0);
-            hovered |= ImGui::IsItemHovered();
+            ImGui::Text("%0.2f",
+                (ell_in_ms / stat->parent->m_ell_total) * 100.0);
 
             ImGui::TableSetColumnIndex(6);
-            ImGui::Text("%0.2f", (ell_in_ms / total) * 100.0);
-            hovered |= ImGui::IsItemHovered();
+            ImGui::Text("%0.2f",
+                (ell_in_ms / total) * 100.0);
 
             ImGui::TableSetColumnIndex(7);
             ImGui::Text("%s", stat->label.c_str());
-            hovered |= ImGui::IsItemHovered();
 
-            // 🎨 Si la ligne est survolée, on colore le fond
-            if (hovered) {
-                ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, IM_COL32(100, 100, 255, 80));
-            }
+            // // Export
+            // if (m_exportData) {
+            //     if (m_dataToExport[stat->label].size() == 0) {
+            //         m_dataToExport[stat->label]
+            //             .push_back(stat->m_duration.back());
 
-            // Pour l'export éventuel
-            if (m_exportData) {
-                if (m_dataToExport[stat->label].size() == 0) {
-                    m_dataToExport[stat->label].push_back(stat->m_duration.back());
-                    m_timeStepsToExport[stat->label].push_back(stat->nb_call);
-                } else {
-                    m_dataToExport[stat->label].back() += stat->m_duration.back();
+            //         m_timeStepsToExport[stat->label]
+            //             .push_back(stat->nb_call);
+            //     }
+            //     else {
+            //         m_dataToExport[stat->label].back()
+            //             += stat->m_duration.back();
 
-                    if (m_timeStepsToExport[stat->label].back() == 0) {
-                        m_timeStepsToExport[stat->label].back() = stat->nb_call;
-                    }
-                }
-            }
+            //         if (m_timeStepsToExport[stat->label].back() == 0) {
+            //             m_timeStepsToExport[stat->label].back()
+            //                 = stat->nb_call;
+            //         }
+            //     }
+            // }
         }
 
         for (auto &child : stat->m_childs) {
@@ -556,7 +643,7 @@ public:
 
         TimeStat::SPtr child = TimeStat::SPtr(new TimeStat());
         child->m_ell_total = 0;
-        child->m_max = std::numeric_limits<double>::min();
+        child->m_max = std::numeric_limits<double>::lowest();
         child->m_min = std::numeric_limits<double>::max();
         child->nb_call = 0;
         child->level = stat->level+1;
@@ -609,7 +696,7 @@ public:
         }
     }
 
-    void inline draw_table(const std::vector<core::helper::AdvancedTimer::Record> & records,const core::helper::AdvancedTimer::Time_t & start,const core::helper::AdvancedTimer::Time_t & end) {
+    void inline draw_table(double ell_total, double ell_in_ms,const TimeStat & stat) {
         ImGui::BeginTable(" ",8,ImGuiTableFlags_BordersInnerV|ImGuiTableFlags_BordersOuterV);
         ImGui::TableHeadersRow();
 
@@ -630,37 +717,21 @@ public:
         ImGui::TableSetColumnIndex(7);
         ImGui::Text("Name");
 
-        double ell_total = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count();
-        ell_total *= 1.0 / 1000.0;
-//        stat.m_ell_total = duration;
-//        if (! records.empty()) {
-//            stat.m_ell_total = std::chrono::duration_cast<std::chrono::microseconds>(records[records.size()-1].start_time - start).count()/ 1000.0;
-//        }
 
-        double ell_in_ms = 0.0;
-        for (unsigned i=0;i<records.size();i++) {
-            if (records[i].type != core::helper::AdvancedTimer::TIMER) continue;
-            if (records[i].level != 0) continue;
-            if (! records[i].valid) continue;
-            ell_in_ms += std::chrono::duration_cast<std::chrono::microseconds>(records[i].end_time - records[i].start_time).count();
-        }
-        ell_in_ms *= 1.0 / 1000.0;
 
 
 //        std::cout << stat->ellTotal()  << std::endl;
 //		double elapsed = 0;
         std::string maxDepth("");
 
-        if (m_exportData) {
-            auto itSteps=m_timeStepsToExport.begin();
-            for (auto iter=m_dataToExport.begin() ; iter!=m_dataToExport.end() && itSteps!=m_timeStepsToExport.end(); iter++, itSteps++) {
-                (*iter).second.push_back(0.0);
-                (*itSteps).second.push_back(0);
-            }
-        }
+        // if (m_exportData) {
+        //     auto itSteps=m_timeStepsToExport.begin();
+        //     for (auto iter=m_dataToExport.begin() ; iter!=m_dataToExport.end() && itSteps!=m_timeStepsToExport.end(); iter++, itSteps++) {
+        //         (*iter).second.push_back(0.0);
+        //         (*itSteps).second.push_back(0);
+        //     }
+        // }
 
-        TimeStat stat;
-        build_time_stat(records,ell_total, stat);
         printTableLineStat(&stat, ell_total);
 
         ImGui::TableSetColumnWidth(0,std::max(ImGui::CalcTextSize(maxDepth.c_str()).x,ImGui::CalcTextSize("Level").x));
@@ -695,70 +766,70 @@ public:
         ImGui::EndTable();
     }
 
-    void exportStats() {
-        std::cout << "inside exportStats" << std::endl;
-        namespace fs = std::filesystem;
+    // void exportStats() {
+    //     std::cout << "inside exportStats" << std::endl;
+    //     namespace fs = std::filesystem;
 
 
-        std::string idstr;
-        auto & recordsMap = assist::core::helper::AdvancedTimer::getRecordsMap();
+    //     std::string idstr;
+    //     auto & recordsMap = assist::core::helper::AdvancedTimer::getRecordsMap();
 
-        for (auto it=recordsMap.cbegin();it!=recordsMap.cend();it++) {
-            if (it->first == m_selected_id) {
-                idstr = it->second.getName();
-            }
-        }
+    //     for (auto it=recordsMap.cbegin();it!=recordsMap.cend();it++) {
+    //         if (it->first == m_selected_id) {
+    //             idstr = it->second.getName();
+    //         }
+    //     }
 
-        std::string filenamePy = "./Exported_Stats_" + std::string(m_exportFileOption) + "_" + idstr + ".py";
-        std::ofstream myfile;
-        myfile.open(filenamePy);
-        myfile << "labels_" << std::string(m_exportFileOption) << " = [" << std::endl;
+    //     std::string filenamePy = "./Exported_Stats_" + std::string(m_exportFileOption) + "_" + idstr + ".py";
+    //     std::ofstream myfile;
+    //     myfile.open(filenamePy);
+    //     myfile << "labels_" << std::string(m_exportFileOption) << " = [" << std::endl;
 
-        // First writing a list of labels
-        for (auto it=m_dataToExport.cbegin(); it!=m_dataToExport.cend(); ) {
-            myfile <<  "'" << (*it).first.c_str() <<  "'";
-            it++;
-            if (it!=m_dataToExport.cend()) myfile << " , ";
-        }
-        myfile << "]" << std::endl;
-        myfile << std::endl;
+    //     // First writing a list of labels
+    //     for (auto it=m_dataToExport.cbegin(); it!=m_dataToExport.cend(); ) {
+    //         myfile <<  "'" << (*it).first.c_str() <<  "'";
+    //         it++;
+    //         if (it!=m_dataToExport.cend()) myfile << " , ";
+    //     }
+    //     myfile << "]" << std::endl;
+    //     myfile << std::endl;
 
-        // Then writing a list of lists of data, related to the labels
-        myfile << "data_" << std::string(m_exportFileOption) << " = [" << std::endl;
-        for (auto it=m_dataToExport.cbegin(); it!=m_dataToExport.cend(); ) {
-            myfile << "[";
-            for (unsigned i=0; i<(*it).second.size()-1; i++) {
-                myfile << (*it).second[i] << " , ";
-            }
-            myfile << (*it).second[(*it).second.size()-1] << "]";
+    //     // Then writing a list of lists of data, related to the labels
+    //     myfile << "data_" << std::string(m_exportFileOption) << " = [" << std::endl;
+    //     for (auto it=m_dataToExport.cbegin(); it!=m_dataToExport.cend(); ) {
+    //         myfile << "[";
+    //         for (unsigned i=0; i<(*it).second.size()-1; i++) {
+    //             myfile << (*it).second[i] << " , ";
+    //         }
+    //         myfile << (*it).second[(*it).second.size()-1] << "]";
 
-            it++;
-            if (it!=m_dataToExport.cend()) myfile << " , ";
-        }
-        myfile << "]" << std::endl;
-        myfile << std::endl;
-
-
-        // Then writing the recorded "time steps" at which computations were performed
-        myfile << "steps_" << std::string(m_exportFileOption) << " = [" << std::endl;
-        for (auto it=m_timeStepsToExport.cbegin(); it!=m_timeStepsToExport.cend(); ) {
-            myfile << "[";
-            for (unsigned i=0; i<(*it).second.size()-1; i++) {
-                myfile << (*it).second[i] << " , ";
-            }
-            myfile << (*it).second[(*it).second.size()-1] << "]";
-
-            it++;
-            if (it!=m_timeStepsToExport.cend()) myfile << " , ";
-        }
-        myfile << "]" << std::endl;
+    //         it++;
+    //         if (it!=m_dataToExport.cend()) myfile << " , ";
+    //     }
+    //     myfile << "]" << std::endl;
+    //     myfile << std::endl;
 
 
+    //     // Then writing the recorded "time steps" at which computations were performed
+    //     myfile << "steps_" << std::string(m_exportFileOption) << " = [" << std::endl;
+    //     for (auto it=m_timeStepsToExport.cbegin(); it!=m_timeStepsToExport.cend(); ) {
+    //         myfile << "[";
+    //         for (unsigned i=0; i<(*it).second.size()-1; i++) {
+    //             myfile << (*it).second[i] << " , ";
+    //         }
+    //         myfile << (*it).second[(*it).second.size()-1] << "]";
 
-        myfile.close();
+    //         it++;
+    //         if (it!=m_timeStepsToExport.cend()) myfile << " , ";
+    //     }
+    //     myfile << "]" << std::endl;
 
-        std::cout << "data exported" << std::endl;
-    }
+
+
+    //     myfile.close();
+
+    //     std::cout << "data exported" << std::endl;
+    // }
 
 
 private:
@@ -767,10 +838,11 @@ private:
     bool m_show_prev;
     bool m_draw_graph;
     bool m_draw_filter;
-    bool m_exportData;
+    // bool m_exportData;
     int m_min_level,m_max_level;
-//    int m_idx_exportFileOption;
-    char * m_exportFileOption;
+    // char * m_exportFileOption;
+    std::chrono::high_resolution_clock::time_point m_last_draw;
+
 
     std::set<std::string> m_keys_filter;
     std::thread::id m_selected_id;
