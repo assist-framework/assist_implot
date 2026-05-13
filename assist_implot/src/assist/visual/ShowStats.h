@@ -190,9 +190,10 @@ public:
                 "Profiler Pie",
                 ImVec2(300, 300),
                 ImPlotFlags_Equal |
-                ImPlotFlags_NoMouseText)) {
+                // ImPlotFlags_NoMouseText |
+                ImPlotAxisFlags_AutoFit)) {
 
-            ImPlot::SetupLegend(ImPlotLocation_SouthWest);
+            ImPlot::SetupLegend(ImPlotLocation_SouthWest | ImPlotLegendFlags_Horizontal);
 
             ImPlot::PlotPieChart(
                 labels.data(),
@@ -390,18 +391,22 @@ public:
             ImGui::Checkbox("AutoFit##X", &m_autofit);ImGui::SameLine();
             ImGui::Checkbox("Timeline##X", &m_timeline);
 
-            draw_pie_chart(&m_stat,0);
+            draw_pie_chart(&m_stat,m_min_level);
             ImGui::SameLine();
             draw_timeline(show_records,start,m_end_prof);
             ImGui::Separator();
         }
 
         ImGui::PushItemWidth(80);
-        ImGui::InputInt("min Level",&m_min_level);
+        if (ImGui::InputInt("min Level",&m_min_level)) {
+            if (m_min_level<0) m_min_level=0;
+        }
         ImGui::PopItemWidth();
         ImGui::SameLine();
         ImGui::PushItemWidth(80);
-        ImGui::InputInt("max Level",&m_max_level);
+        if(ImGui::InputInt("max Level",&m_max_level)) {
+            if (m_max_level<=m_min_level) m_max_level=m_min_level+1;
+        }
         ImGui::PopItemWidth();
 
 
