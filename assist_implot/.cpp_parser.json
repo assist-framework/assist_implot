@@ -15,7 +15,7 @@
                     ]
                 }
             },
-            "file_timestamp": 1763160166,
+            "file_hash": "9fcd13906cc7fecf",
             "include_path": "assist/visual/ShowStats.cpp"
         },
         "src/assist/visual/ShowStats.h": {
@@ -46,9 +46,8 @@
                         "m_draw_filter": "bool",
                         "m_draw_graph": "bool",
                         "m_end_prof": "assist::core::helper::AdvancedTimer::Time_t",
-                        "m_exportData": "bool",
-                        "m_idx_exportFileOption": "int",
                         "m_keys_filter": "std::set<std::string>",
+                        "m_last_draw": "std::chrono::high_resolution_clock::time_point",
                         "m_max_level": "int",
                         "m_min_level": "int",
                         "m_selected_id": "std::thread::id",
@@ -59,18 +58,18 @@
                     "methods": [
                         "ShowStats()",
                         "~ShowStats()",
-                        "void startRecordingTimer(const assist::core::helper::AdvancedTimer::TimerRecord * record)",
                         "void stopRecordingTimer(const assist::core::helper::AdvancedTimer::TimerRecord * record)",
+                        "void collect_level_stats(\n        TimeStat* stat,\n        int target_level,\n        std::vector<TimeStat*>& out)",
+                        "void draw_pie_chart(TimeStat * root, int level)",
                         "void draw(MainWindow *) override",
                         "void print_plot(const core::helper::AdvancedTimer::Record & record, const core::helper::AdvancedTimer::Time_t & start_period)",
                         "void draw_filter(const std::vector<core::helper::AdvancedTimer::Record> & stat)",
                         "void draw_timeline(const std::vector<core::helper::AdvancedTimer::Record> & records,const core::helper::AdvancedTimer::Time_t & start,const core::helper::AdvancedTimer::Time_t & end)",
-                        "void printTableLineStat(TimeStat * stat, double total)",
+                        "void printTableLineStat(const TimeStat * stat, double total)",
                         "TimeStat * getChild(const std::string & label,TimeStat * stat)",
                         "TimeStat * addChildLevel(const core::helper::AdvancedTimer::Record & record,TimeStat * parent)",
                         "void build_time_stat(const std::vector<core::helper::AdvancedTimer::Record> & records,double total, TimeStat & fullstat)",
-                        "void draw_table(const std::vector<core::helper::AdvancedTimer::Record> & records,const core::helper::AdvancedTimer::Time_t & start,const core::helper::AdvancedTimer::Time_t & end)",
-                        "void exportStats()"
+                        "void draw_table(double ell_total, double ell_in_ms,const TimeStat & stat)"
                     ],
                     "namespace": "assist::visual"
                 },
@@ -88,7 +87,7 @@
                     "namespace": "assist::visual"
                 }
             },
-            "file_timestamp": 1769587557,
+            "file_hash": "4817658e1ccb2466",
             "include_path": "assist/visual/ShowStats.h"
         },
         "src/assist/visual/VectorGraphWidget.cpp": {
@@ -102,7 +101,7 @@
                     ]
                 }
             },
-            "file_timestamp": 1774702188,
+            "file_hash": "53c2125704c52204",
             "include_path": "assist/visual/VectorGraphWidget.cpp"
         },
         "src/assist/visual/VectorGraphWidget.h": {
@@ -120,7 +119,7 @@
                         }
                     ],
                     "methods": [
-                        "VectorGraphWidget(core::ConnectableData<core::VectorGraph>* d)",
+                        "VectorGraphWidget(core::Base * d)",
                         "unsigned getMinimumHeight() override",
                         "void draw(float , float ) override",
                         "void drawControls(const core::VectorGraph& data)",
@@ -129,7 +128,7 @@
                     "namespace": "assist::visual"
                 }
             },
-            "file_timestamp": 1771262315,
+            "file_hash": "a509053fb8c4e2bb",
             "include_path": "assist/visual/VectorGraphWidget.h"
         }
     }
