@@ -16,13 +16,13 @@ public:
 
     unsigned getMinimumHeight() override { return 80; }
 
-    void draw(float /*w*/, float /*h*/) override {
+    void draw(float w, float h) override {
         const core::VectorGraph* data = this->getValue();
         if (!data)
             return;
 
         drawControls(*data);
-        drawPlot(*data);
+        drawPlot(*data,ImVec2(w,h));
     }
 
 private:
@@ -53,8 +53,8 @@ private:
         }
     }
 
-    void drawPlot(const core::VectorGraph& data) {
-        if (!ImPlot::BeginPlot("VectorGraph Timeline", ImVec2(-1, 0)))
+    void drawPlot(const core::VectorGraph& data,ImVec2 sz) {
+        if (!ImPlot::BeginPlot("VectorGraph Timeline", sz))
             return;
 
         ImPlot::SetupAxes("Samples", "Value", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
