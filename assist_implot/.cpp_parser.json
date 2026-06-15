@@ -121,14 +121,14 @@
                     "methods": [
                         "VectorGraphWidget(core::Base * d)",
                         "unsigned getMinimumHeight() override",
-                        "void draw(float , float ) override",
+                        "void draw(float w, float h) override",
                         "void drawControls(const core::VectorGraph& data)",
-                        "void drawPlot(const core::VectorGraph& data)"
+                        "void drawPlot(const core::VectorGraph& data,ImVec2 sz)"
                     ],
                     "namespace": "assist::visual"
                 }
             },
-            "file_hash": "a509053fb8c4e2bb",
+            "file_hash": "5a8283cfddafcd20",
             "include_path": "assist/visual/VectorGraphWidget.h"
         }
     }
