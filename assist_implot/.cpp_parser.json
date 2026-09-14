@@ -15,7 +15,7 @@
                     ]
                 }
             },
-            "file_hash": "a0fd6cd27a17b2ab",
+            "file_hash": "e0c995b2b21777dc",
             "include_path": "assist/visual/ShowStats.cpp"
         },
         "src/assist/visual/ShowStats.h": {
@@ -24,6 +24,26 @@
                     "internal-class": "ShowStats",
                     "members": {
                         "index": "unsigned",
+                        "timers": "std::map<std::string,double>",
+                        "total": "double"
+                    },
+                    "namespace": "assist::visual"
+                },
+                "HistorySeries": {
+                    "internal-class": "ShowStats",
+                    "members": {
+                        "label": "std::string",
+                        "path": "std::string",
+                        "sort_cost": "double"
+                    },
+                    "namespace": "assist::visual"
+                },
+                "PlotHistorySample": {
+                    "internal-class": "ShowStats",
+                    "members": {
+                        "index": "unsigned",
+                        "labels": "std::map<std::string,std::string>",
+                        "levels": "std::map<std::string,int>",
                         "timers": "std::map<std::string,double>",
                         "total": "double"
                     },
@@ -53,7 +73,15 @@
                                 "m_timeline(true)",
                                 "m_show_prev(false)",
                                 "m_draw_graph(true)",
-                                "m_draw_filter(false)"
+                                "m_draw_filter(false)",
+                                "m_show_timeline_window(false)",
+                                "m_show_timing_window(false)",
+                                "m_show_history_window(false)",
+                                "m_graph_level(0)",
+                                "m_timing_legend_location(1)",
+                                "m_history_legend_location(1)",
+                                "m_last_history_signature(0)",
+                                "m_have_history_signature(false)"
                             ]
                         }
                     ],
@@ -71,22 +99,40 @@
                         "d_timeline": "Params<bool>",
                         "d_update": "Params<bool>",
                         "index": "unsigned",
+                        "label": "std::string",
+                        "labels": "std::map<std::string,std::string>",
+                        "levels": "std::map<std::string,int>",
                         "m_autofit": "bool",
+                        "m_branch_expanded": "std::map<std::string,bool>",
                         "m_dataToExport": "std::map<std::string,std::vector<double>>",
                         "m_draw_filter": "bool",
                         "m_draw_graph": "bool",
                         "m_end_prof": "assist::core::helper::AdvancedTimer::Time_t",
                         "m_export_status": "std::string",
+                        "m_graph_level": "int",
+                        "m_have_history_signature": "bool",
                         "m_history": "std::deque<HistorySample>",
                         "m_history_index": "unsigned",
+                        "m_history_legend_location": "int",
                         "m_keys_filter": "std::set<std::string>",
                         "m_last_draw": "std::chrono::high_resolution_clock::time_point",
+                        "m_last_history_signature": "std::uint64_t",
                         "m_max_level": "int",
                         "m_min_level": "int",
+                        "m_plot_history": "std::deque<PlotHistorySample>",
+                        "m_plot_history_index": "unsigned",
                         "m_selected_id": "std::thread::id",
+                        "m_selected_row_path": "std::string",
+                        "m_selection_overrides": "std::map<std::string,bool>",
+                        "m_show_history_window": "bool",
                         "m_show_prev": "bool",
+                        "m_show_timeline_window": "bool",
+                        "m_show_timing_window": "bool",
                         "m_timeStepsToExport": "std::map<std::string,std::vector<unsigned>>",
                         "m_timeline": "bool",
+                        "m_timing_legend_location": "int",
+                        "path": "std::string",
+                        "sort_cost": "double",
                         "timers": "std::map<std::string,double>",
                         "total": "double"
                     },
@@ -95,16 +141,36 @@
                         "~ShowStats()",
                         "void stopRecordingTimer(const assist::core::helper::AdvancedTimer::TimerRecord * record)",
                         "void collect_level_stats(\n        TimeStat* stat,\n        int target_level,\n        std::vector<TimeStat*>& out)",
+                        "ImPlotLocation getLegendLocation(int location) const",
+                        "void drawLegendLocationCombo(const char * id, int & location)",
                         "void draw_pie_chart(TimeStat * root, int level)",
                         "void draw(MainWindow *) override",
-                        "void print_plot(const core::helper::AdvancedTimer::Record & record, const core::helper::AdvancedTimer::Time_t & start_period)",
+                        "void print_plot(const core::helper::AdvancedTimer::Record & record,\n                    const core::helper::AdvancedTimer::Time_t & start_period,\n                    const std::string & plot_id)",
                         "void draw_filter(const std::vector<core::helper::AdvancedTimer::Record> & stat)",
-                        "void draw_timeline(const std::vector<core::helper::AdvancedTimer::Record> & records,const core::helper::AdvancedTimer::Time_t & start,const core::helper::AdvancedTimer::Time_t & end)",
+                        "void draw_timeline(const std::vector<core::helper::AdvancedTimer::Record> & records,\n                              const core::helper::AdvancedTimer::Time_t & start,\n                              const core::helper::AdvancedTimer::Time_t & end)",
+                        "bool isBranchExpanded(const TimeStat * stat) const",
+                        "void setBranchExpanded(const TimeStat * stat, bool expanded)",
+                        "void drawHierarchyGuides(int level, float start_x, float step) const",
                         "void printTableLineStat(const TimeStat * stat, double total)",
                         "TimeStat * getChild(const std::string & label,TimeStat * stat)",
                         "TimeStat * addChildLevel(const core::helper::AdvancedTimer::Record & record,TimeStat * parent)",
                         "void build_time_stat(const std::vector<core::helper::AdvancedTimer::Record> & records,double total, TimeStat & fullstat)",
-                        "void draw_table(double ell_total, double ell_in_ms,const TimeStat & stat)"
+                        "void draw_table(double ell_total, double ell_in_ms,const TimeStat & stat)",
+                        "bool isPathSelected(const std::string & path) const",
+                        "bool isStatSelected(const TimeStat * stat) const",
+                        "void eraseDescendantSelectionOverrides(const std::string & path)",
+                        "void setSubtreeSelection(const TimeStat * stat, bool selected)",
+                        "void getSubtreeSelectionState(const TimeStat * stat,\n                                  bool & any_selected,\n                                  bool & any_unselected) const",
+                        "int getMaxLevel(const TimeStat * stat) const",
+                        "void collectPlotHistoryValues(const TimeStat * stat, PlotHistorySample & sample) const",
+                        "void capturePlotHistory(const TimeStat & stat, double total)",
+                        "std::uint64_t computeRecordsSignature(\n        const std::vector<core::helper::AdvancedTimer::Record> & records) const",
+                        "void drawPlotHistory()",
+                        "void drawGraphWindows(\n        const std::vector<core::helper::AdvancedTimer::Record> & records,\n        const core::helper::AdvancedTimer::Time_t & start,\n        const core::helper::AdvancedTimer::Time_t & end,\n        TimeStat & stat)",
+                        "void collectHistory(const TimeStat & stat,\n                        std::map<std::string,double> & timers) const",
+                        "void captureHistory(const TimeStat & stat, double total)",
+                        "void drawHistory()",
+                        "void exportMarkdown(const TimeStat & stat,\n                        double total,\n                        double measured)"
                     ],
                     "namespace": "assist::visual"
                 },
@@ -117,12 +183,13 @@
                         "m_ell_total": "double",
                         "m_max": "float",
                         "m_min": "float",
-                        "nb_call": "unsigned"
+                        "nb_call": "unsigned",
+                        "path": "std::string"
                     },
                     "namespace": "assist::visual"
                 }
             },
-            "file_hash": "4d48b34717c23bba",
+            "file_hash": "e57a71bcef6fa2f6",
             "include_path": "assist/visual/ShowStats.h"
         },
         "src/assist/visual/VectorGraphWidget.cpp": {
