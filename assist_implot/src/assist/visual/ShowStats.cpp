@@ -4,6 +4,6 @@
 namespace assist::visual {
 
 int ShowStatsInt = CustomGUIFactory::RegisterClass()
-.add<ShowStats>("ShowStats dec");
+.add<ShowStats>("ShowStats");
 
 }

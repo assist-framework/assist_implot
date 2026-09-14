@@ -9,13 +9,13 @@
                         {
                             "class": "ShowStats",
                             "params": [
-                                "\"ShowStats dec\""
+                                "\"ShowStats\""
                             ]
                         }
                     ]
                 }
             },
-            "file_hash": "e0c995b2b21777dc",
+            "file_hash": "9fcd13906cc7fecf",
             "include_path": "assist/visual/ShowStats.cpp"
         },
         "src/assist/visual/ShowStats.h": {
