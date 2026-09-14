@@ -9,17 +9,26 @@
                         {
                             "class": "ShowStats",
                             "params": [
-                                "\"ShowStats\""
+                                "\"ShowStats dec\""
                             ]
                         }
                     ]
                 }
             },
-            "file_hash": "9fcd13906cc7fecf",
+            "file_hash": "a0fd6cd27a17b2ab",
             "include_path": "assist/visual/ShowStats.cpp"
         },
         "src/assist/visual/ShowStats.h": {
             "classes": {
+                "HistorySample": {
+                    "internal-class": "ShowStats",
+                    "members": {
+                        "index": "unsigned",
+                        "timers": "std::map<std::string,double>",
+                        "total": "double"
+                    },
+                    "namespace": "assist::visual"
+                },
                 "ShowStats": {
                     "bases": [
                         "BaseCustomGUI"
@@ -30,6 +39,16 @@
                             "initializers": [
                                 "d_filer(_init(\"filer\",\"List of filter\"))",
                                 "d_ellapsed(_init((double) 1000, \"ellapsed\",\"List of filter\"))",
+                                "d_history_capacity(_init((unsigned) 120,\"history_size\",\"Maximum number of profiler periods retained\"))",
+                                "d_autofit(_init(true,\"autofit\",\"Automatically fit profiler plots\"))",
+                                "d_timeline(_init(true,\"timeline\",\"Draw the current position in the capture period\"))",
+                                "d_draw_graph(_init(true,\"show_graphs\",\"Show profiler plots\"))",
+                                "d_update(_init(true,\"update\",\"Continuously capture profiler periods\"))",
+                                "d_show_previous(_init(false,\"show_previous\",\"Display the last completed capture\"))",
+                                "d_min_level(_init(0,\"min_level\",\"Minimum timer nesting level displayed\"))",
+                                "d_max_level(_init(5,\"max_level\",\"Maximum timer nesting level displayed\"))",
+                                "d_selected_timer(_init(std::string(),\"selected_timer\",\"Timer selected for history plotting\"))",
+                                "d_export_file(_init(std::string(\"assist_stats.md\"),\"export_file\",\"Markdown profiler export path\"))",
                                 "m_autofit(true)",
                                 "m_timeline(true)",
                                 "m_show_prev(false)",
@@ -39,13 +58,27 @@
                         }
                     ],
                     "members": {
+                        "d_autofit": "Params<bool>",
+                        "d_draw_graph": "Params<bool>",
                         "d_ellapsed": "Params<double>",
+                        "d_export_file": "Params<std::string>",
                         "d_filer": "Params<std::set<std::string> >",
+                        "d_history_capacity": "Params<unsigned>",
+                        "d_max_level": "Params<int>",
+                        "d_min_level": "Params<int>",
+                        "d_selected_timer": "Params<std::string>",
+                        "d_show_previous": "Params<bool>",
+                        "d_timeline": "Params<bool>",
+                        "d_update": "Params<bool>",
+                        "index": "unsigned",
                         "m_autofit": "bool",
                         "m_dataToExport": "std::map<std::string,std::vector<double>>",
                         "m_draw_filter": "bool",
                         "m_draw_graph": "bool",
                         "m_end_prof": "assist::core::helper::AdvancedTimer::Time_t",
+                        "m_export_status": "std::string",
+                        "m_history": "std::deque<HistorySample>",
+                        "m_history_index": "unsigned",
                         "m_keys_filter": "std::set<std::string>",
                         "m_last_draw": "std::chrono::high_resolution_clock::time_point",
                         "m_max_level": "int",
@@ -53,7 +86,9 @@
                         "m_selected_id": "std::thread::id",
                         "m_show_prev": "bool",
                         "m_timeStepsToExport": "std::map<std::string,std::vector<unsigned>>",
-                        "m_timeline": "bool"
+                        "m_timeline": "bool",
+                        "timers": "std::map<std::string,double>",
+                        "total": "double"
                     },
                     "methods": [
                         "ShowStats()",
@@ -87,7 +122,7 @@
                     "namespace": "assist::visual"
                 }
             },
-            "file_hash": "4817658e1ccb2466",
+            "file_hash": "4d48b34717c23bba",
             "include_path": "assist/visual/ShowStats.h"
         },
         "src/assist/visual/VectorGraphWidget.cpp": {

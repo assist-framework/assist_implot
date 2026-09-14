@@ -17,6 +17,9 @@
 #include <implot.h>
 #include <assist/core/type/vector.h>
 #include <fstream>
+#include <deque>
+#include <sstream>
+#include <cstring>
 
 namespace assist::visual {
 
@@ -122,10 +125,30 @@ public:
 
     Params<std::set<std::string> > d_filer;
     Params<double> d_ellapsed;
+    Params<unsigned> d_history_capacity;
+    Params<bool> d_autofit;
+    Params<bool> d_timeline;
+    Params<bool> d_draw_graph;
+    Params<bool> d_update;
+    Params<bool> d_show_previous;
+    Params<int> d_min_level;
+    Params<int> d_max_level;
+    Params<std::string> d_selected_timer;
+    Params<std::string> d_export_file;
 
     ShowStats()
     : d_filer(_init("filer","List of filter"))
     , d_ellapsed(_init((double) 1000, "ellapsed","List of filter"))
+    , d_history_capacity(_init((unsigned) 120,"history_size","Maximum number of profiler periods retained"))
+    , d_autofit(_init(true,"autofit","Automatically fit profiler plots"))
+    , d_timeline(_init(true,"timeline","Draw the current position in the capture period"))
+    , d_draw_graph(_init(true,"show_graphs","Show profiler plots"))
+    , d_update(_init(true,"update","Continuously capture profiler periods"))
+    , d_show_previous(_init(false,"show_previous","Display the last completed capture"))
+    , d_min_level(_init(0,"min_level","Minimum timer nesting level displayed"))
+    , d_max_level(_init(5,"max_level","Maximum timer nesting level displayed"))
+    , d_selected_timer(_init(std::string(),"selected_timer","Timer selected for history plotting"))
+    , d_export_file(_init(std::string("assist_stats.md"),"export_file","Markdown profiler export path"))
     , m_autofit(true)
     , m_timeline(true)
     , m_show_prev(false)
@@ -211,6 +234,12 @@ public:
     }
 
     void draw(MainWindow *) override {
+        m_autofit=d_autofit.getValue();
+        m_timeline=d_timeline.getValue();
+        m_draw_graph=d_draw_graph.getValue();
+        m_show_prev=d_show_previous.getValue();
+        m_min_level=d_min_level.getValue();
+        m_max_level=d_max_level.getValue();
         ImGui::Text("Scheduler FPS = %d",core::helper::Scheduler::getFPS());
 
         bool main_activated = assist::core::helper::AdvancedTimer::isActivatedTimer();
@@ -249,15 +278,11 @@ public:
 
         assist::core::helper::AdvancedTimer::TimerRecord & records = assist::core::helper::AdvancedTimer::getRecords(m_selected_id);
 
-        auto t = core::helper::AdvancedTimer::getTime();
-        if (std::chrono::duration_cast<std::chrono::milliseconds>(t - m_last_draw).count() > d_ellapsed.getValue()) {
-            records.swap();
-            m_last_draw = t;
-        }
-
         ImGui::SameLine();
-        bool b = records.isActivated();
+        bool b = d_update.getValue();
+        if(b!=records.isActivated()) {if(b) records.activate();else records.desactivate();}
         if (ImGui::Checkbox("Update",&b)) {
+            d_update.setValue(b);
             if (b) {
                 records.activate();
                 m_dataToExport.clear();
@@ -265,7 +290,14 @@ public:
             } else records.desactivate();
         }
 
-        records.compress();
+        bool captured = false;
+        auto t = core::helper::AdvancedTimer::getTime();
+        if (b && std::chrono::duration_cast<std::chrono::milliseconds>(t - m_last_draw).count() > d_ellapsed.getValue()) {
+            records.swap();
+            records.compress();
+            m_last_draw = t;
+            captured = true;
+        }
 
         // if (!b) {
         //     if (m_exportData && m_dataToExport.size()>0) {
@@ -276,10 +308,10 @@ public:
         // }
 
         ImGui::SameLine();
-        ImGui::Checkbox("Show graph",&m_draw_graph);
+        if(ImGui::Checkbox("Show graph",&m_draw_graph)) d_draw_graph.setValue(m_draw_graph);
 
         ImGui::SameLine();
-        ImGui::Checkbox("Show Previous",&m_show_prev);
+        if(ImGui::Checkbox("Show Previous",&m_show_prev)) d_show_previous.setValue(m_show_prev);
 
         double freq = d_ellapsed.getValue();
         ImGui::SameLine();
@@ -300,7 +332,7 @@ public:
         // ImGui::Checkbox("Export data",&m_exportData);
         // m_exportData = false;
 
-        unsigned id = (m_show_prev) ? records.getNotIdWork() : records.getIdWork();
+        unsigned id = (m_show_prev || !b || captured) ? records.getNotIdWork() : records.getIdWork();
 
         const std::vector<core::helper::AdvancedTimer::Record> & show_records = records.getRecords(id);
         const core::helper::AdvancedTimer::Time_t & start = records.getStartPeriod(id);
@@ -386,26 +418,40 @@ public:
 
         TimeStat m_stat;
         build_time_stat(show_records,ell_total, m_stat);
+        if(captured) captureHistory(m_stat,ell_total);
 
         if (m_draw_graph) {
-            ImGui::Checkbox("AutoFit##X", &m_autofit);ImGui::SameLine();
-            ImGui::Checkbox("Timeline##X", &m_timeline);
+            if(ImGui::Checkbox("AutoFit##X", &m_autofit)) d_autofit.setValue(m_autofit);ImGui::SameLine();
+            if(ImGui::Checkbox("Timeline##X", &m_timeline)) d_timeline.setValue(m_timeline);
 
             draw_pie_chart(&m_stat,m_min_level);
             ImGui::SameLine();
             draw_timeline(show_records,start,m_end_prof);
+            drawHistory();
             ImGui::Separator();
         }
+
+        char exportPath[512];
+        std::snprintf(exportPath,sizeof(exportPath),"%s",d_export_file.getValue().c_str());
+        ImGui::PushItemWidth(300);
+        if(ImGui::InputText("Export file",exportPath,sizeof(exportPath))) d_export_file.setValue(exportPath);
+        ImGui::PopItemWidth();ImGui::SameLine();
+        if(ImGui::Button("Export Markdown")) exportMarkdown(m_stat,ell_total,ell_in_ms);
+        ImGui::SameLine();
+        if(ImGui::Button("Clear history")) m_history.clear();
+        if(!m_export_status.empty()) {ImGui::SameLine();ImGui::TextUnformatted(m_export_status.c_str());}
 
         ImGui::PushItemWidth(80);
         if (ImGui::InputInt("min Level",&m_min_level)) {
             if (m_min_level<0) m_min_level=0;
+            d_min_level.setValue(m_min_level);
         }
         ImGui::PopItemWidth();
         ImGui::SameLine();
         ImGui::PushItemWidth(80);
         if(ImGui::InputInt("max Level",&m_max_level)) {
             if (m_max_level<=m_min_level) m_max_level=m_min_level+1;
+            d_max_level.setValue(m_max_level);
         }
         ImGui::PopItemWidth();
 
@@ -564,7 +610,7 @@ public:
                 ImGuiSelectableFlags_SpanAllColumns |
                 ImGuiSelectableFlags_AllowOverlap;
 
-            bool selected = false;
+            bool selected = d_selected_timer.getValue()==stat->label;
 
             ImGui::Selectable(
                 ("##row_" + stat->label + std::to_string(stat->level)).c_str(),
@@ -572,6 +618,10 @@ public:
                 flags,
                 ImVec2(0, 0)
             );
+            if(ImGui::IsItemClicked()) {
+                d_selected_timer.setValue(stat->label);
+                selected=true;
+            }
 
             bool hovered = ImGui::IsItemHovered();
 
@@ -838,6 +888,17 @@ public:
 
 
 private:
+    struct HistorySample {
+        unsigned index;
+        double total;
+        std::map<std::string,double> timers;
+    };
+
+    void captureHistory(const TimeStat & stat,double total);
+    void collectHistory(const TimeStat & stat,std::map<std::string,double> & timers) const;
+    void drawHistory();
+    void exportMarkdown(const TimeStat & stat,double total,double measured);
+
     bool m_autofit;
     bool m_timeline;
     bool m_show_prev;
@@ -854,6 +915,9 @@ private:
     assist::core::helper::AdvancedTimer::Time_t m_end_prof;
     std::map<std::string,std::vector<double>> m_dataToExport;
     std::map<std::string,std::vector<unsigned>> m_timeStepsToExport;
+    std::deque<HistorySample> m_history;
+    unsigned m_history_index=0;
+    std::string m_export_status;
 
 };
 
