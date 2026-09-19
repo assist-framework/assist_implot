@@ -138,7 +138,7 @@
                     },
                     "methods": [
                         "ShowStats()",
-                        "~ShowStats()",
+                        "~ShowStats() override",
                         "void stopRecordingTimer(const assist::core::helper::AdvancedTimer::TimerRecord * record)",
                         "void collect_level_stats(\n        TimeStat* stat,\n        int target_level,\n        std::vector<TimeStat*>& out)",
                         "ImPlotLocation getLegendLocation(int location) const",
@@ -189,7 +189,7 @@
                     "namespace": "assist::visual"
                 }
             },
-            "file_hash": "e57a71bcef6fa2f6",
+            "file_hash": "da04d0fab6450b54",
             "include_path": "assist/visual/ShowStats.h"
         },
         "src/assist/visual/VectorGraphWidget.cpp": {

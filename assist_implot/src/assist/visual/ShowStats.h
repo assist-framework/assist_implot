@@ -170,7 +170,7 @@ public:
         m_selected_id = std::thread::id();
     }
 
-    virtual ~ShowStats() {
+    ~ShowStats() override {
         assist::core::helper::Scheduler::removeScheduler(this);
     }
 
