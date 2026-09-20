@@ -1,132 +1,51 @@
 #pragma once
-#include <memory>
 
-#include <string>
-#include <vector>
-#include <map>
 #include <algorithm>
-#include <utility>
 #include <cmath>
+#include <cctype>
+#include <cstdio>
+#include <cstring>
+#include <limits>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
+#include <assist/core/helper/AdvancedTimer.h>
+#include <assist/core/helper/Scheduler.h>
 #include <assist/core/model/Base.h>
 #include <assist/visual/custom_gui/BaseCustomGUI.h>
 #include <assist/visual/widget/WidgetFactory.h>
-#include <assist/core/helper/BackTrace.h>
-#include <assist/core/helper/AdvancedTimer.h>
-#include <assist/core/helper/Scheduler.h>
 #include <implot.h>
-#include <assist/core/type/vector.h>
-#include <fstream>
-#include <deque>
-#include <sstream>
-#include <cstring>
-#include <cstdint>
-#include <limits>
 
 namespace assist::visual {
 
-struct TimeStat {
-    typedef std::shared_ptr<TimeStat> SPtr;
-
-    std::vector<TimeStat::SPtr> m_childs;
-
-    double m_ell_total;
-    float m_max;
-    float m_min;
-    unsigned nb_call;
-    int level;
-    std::string label;
-    std::string path;
-    std::vector<double> m_duration;
-    TimeStat * parent;
-};
-
-
-
-//class ValStat {
-//public:
-
-//    ValStat()
-//    : m_min(0), m_max(0), m_vtotalIt(0), m_vtotal(0), m_vtotal2(0),  m_num(0), m_numIt(0)
-//    {}
-
-
-
-//    void clear() {
-//        m_num = 0.0;
-//        m_min = 0.0;
-//        m_max = 0.0;
-//        m_vtotalIt = 0.0;
-//        m_vtotal = 0.0;
-//        m_vtotal2 = 0.0;
-//        m_numIt = 0.0;
-//    }
-
-//    ValStat& operator=(const ValStat& input)
-//    {
-//        m_min = input.m_min;
-//        m_max = input.m_max;
-//        m_vtotalIt = input.m_vtotalIt;
-//        m_vtotal = input.m_vtotal;
-//        m_vtotal2 = input.m_vtotal2;
-//        m_num = input.m_num;
-//        m_numIt = input.m_numIt;
-
-//        return *this;
-//    }
-
-//    ValStat * processSetVal(double val)
-//    {
-//        if (m_num == 1 || m_vtotalIt < m_min) m_min = m_vtotalIt;
-//        if (m_num == 1 || m_vtotalIt > m_max) m_max = m_vtotalIt;
-
-//        m_vtotalIt = val;
-//        m_vtotal += val;
-//        m_vtotal2 += val*val;
-//        ++m_num;
-
-//        return this;
-//    }
-
-////        ValStat * processAddVal(double val)
-////        {
-////            if (m_num == 1 || m_vtotalIt < m_min) m_min = m_vtotalIt;
-////            if (m_num == 1 || m_vtotalIt > m_max) m_max = m_vtotalIt;
-
-////            m_vtotalIt += val;
-////            m_vtotal += val;
-////            m_vtotal2 += val*val;
-
-////            return this;
-////        }
-
-////        void printHeader(unsigned maxLevel,int additionalTabs) const;
-
-////        void print(unsigned level, double total,unsigned maxLevel, double& elapsed, int additionalTabs) const;
-
-
-//    float max() const {
-//        return m_max;
-//    }
-
-//    float min() const {
-//        return m_min;
-//    }
-
-
-//    typedef std::shared_ptr<ValStat> SPtr;
-
-//    double m_min, m_max, m_vtotalIt;
-//    double m_vtotal, m_vtotal2;
-//    int m_num, m_numIt;
-//};
-
-
-class ShowStats: public BaseCustomGUI {
-
+/**
+ * Scientific front-end for AdvancedTimer (single-window tabbed profiler).
+ *
+ * This GUI never defines profiler boundaries itself. It configures the core,
+ * reads immutable snapshots and visualizes them. This makes GUI rendering,
+ * Python bindings, Markdown export and automated performance tests consume the
+ * same timing data.
+ */
+class ShowStats : public BaseCustomGUI {
 public:
+    using Timer = assist::core::helper::AdvancedTimer;
+    using Snapshot = Timer::Snapshot;
+    using SnapshotPtr = Timer::SnapshotPtr;
+    using TimerStats = Timer::TimerStats;
+    using ValueStats = Timer::ValueStats;
+    using TimelineRecord = Timer::TimelineRecord;
+    using CaptureConfig = Timer::CaptureConfig;
 
-    Params<std::set<std::string> > d_filer;
+    // Historical parameters are retained where practical so existing scenes do
+    // not lose their serialized settings. d_filer / d_draw_graph /
+    // d_show_previous are no longer used to alter profiler statistics.
+    Params<std::set<std::string>> d_filer;
     Params<double> d_ellapsed;
     Params<unsigned> d_history_capacity;
     Params<bool> d_autofit;
@@ -139,934 +58,1812 @@ public:
     Params<std::string> d_selected_timer;
     Params<std::string> d_export_file;
 
+    // New capture configuration parameters.
+    Params<bool> d_scope_subtree;
+    Params<std::string> d_scope_timer;
+    Params<bool> d_window_calls;
+    Params<std::string> d_trigger_timer;
+    Params<unsigned> d_trigger_calls;
+    Params<std::string> d_run_label;
+
     ShowStats()
-        : d_filer(_init("filer","List of filter"))
-        , d_ellapsed(_init((double) 1000, "ellapsed","List of filter"))
-        , d_history_capacity(_init((unsigned) 120,"history_size","Maximum number of profiler periods retained"))
-        , d_autofit(_init(true,"autofit","Automatically fit profiler plots"))
-        , d_timeline(_init(true,"timeline","Draw the current position in the capture period"))
-        , d_draw_graph(_init(true,"show_graphs","Show profiler plots"))
-        , d_update(_init(true,"update","Continuously capture profiler periods"))
-        , d_show_previous(_init(false,"show_previous","Display the last completed capture"))
-        , d_min_level(_init(0,"min_level","Minimum timer nesting level displayed"))
-        , d_max_level(_init(5,"max_level","Maximum timer nesting level displayed"))
-        , d_selected_timer(_init(std::string(),"selected_timer","Timer selected for history plotting"))
-        , d_export_file(_init(std::string("assist_stats.md"),"export_file","Markdown profiler export path"))
-        , m_autofit(true)
-        , m_timeline(true)
-        , m_show_prev(false)
-        , m_draw_graph(true)
-        , m_draw_filter(false)
-        , m_show_timeline_window(false)
-        , m_show_timing_window(false)
-        , m_show_history_window(false)
-        , m_graph_level(0)
-        , m_timing_legend_location(1)
-        , m_history_legend_location(1)
-        , m_last_history_signature(0)
-        , m_have_history_signature(false) {
-        m_min_level = 0;
-        m_max_level = 5;
-        m_selected_id = std::thread::id();
+        : d_filer(_init("filer", "Legacy display filter"))
+        , d_ellapsed(_init(1000.0, "ellapsed", "Duration capture window in milliseconds"))
+        , d_history_capacity(_init(120u, "history_size", "Completed profiler captures retained"))
+        , d_autofit(_init(true, "autofit", "Automatically fit profiler plots"))
+        , d_timeline(_init(true, "timeline", "Retain raw timeline events"))
+        , d_draw_graph(_init(true, "show_graphs", "Legacy graph display setting"))
+        , d_update(_init(true, "update", "Capture the selected thread"))
+        , d_show_previous(_init(false, "show_previous", "Legacy previous-capture setting"))
+        , d_min_level(_init(0, "min_level", "Minimum timer nesting level displayed"))
+        , d_max_level(_init(12, "max_level", "Maximum timer nesting level displayed"))
+        , d_selected_timer(_init(std::string(), "selected_timer", "Selected timer path"))
+        , d_export_file(_init(std::string("assist_stats.md"), "export_file", "Markdown profiler lab notebook"))
+        , d_scope_subtree(_init(false, "scope_subtree", "Measure only one timer subtree"))
+        , d_scope_timer(_init(std::string("Sofa"), "scope_timer", "Root timer label/path for subtree captures"))
+        , d_window_calls(_init(false, "window_calls", "End captures after N trigger calls"))
+        , d_trigger_timer(_init(std::string("Sofa"), "trigger_timer", "Timer label/path used as capture boundary"))
+        , d_trigger_calls(_init(100u, "trigger_calls", "Calls per capture"))
+        , d_run_label(_init(std::string(), "run_label", "Human-readable run label")) {
+        m_selected_id = std::thread::id{};
+        m_timer_filter[0] = '\0';
+        m_value_filter[0] = '\0';
     }
 
-    ~ShowStats() override {
-        assist::core::helper::Scheduler::removeScheduler(this);
-    }
-
-    void stopRecordingTimer(const assist::core::helper::AdvancedTimer::TimerRecord * record) {
-        record->desactivate();
-        assist::core::helper::Scheduler::removeScheduler(record);
-    }
-
-    void collect_level_stats(
-        TimeStat* stat,
-        int target_level,
-        std::vector<TimeStat*>& out)
-    {
-        if (!stat)
-            return;
-
-        if (stat->level == target_level) {
-            if (isStatSelected(stat))
-                out.push_back(stat);
-            return;
-        }
-
-        for (auto& child : stat->m_childs) {
-            collect_level_stats(child.get(), target_level, out);
-        }
-    }
-
-    ImPlotLocation getLegendLocation(int location) const {
-        switch (location) {
-        case 0: return ImPlotLocation_NorthWest;
-        case 1: return ImPlotLocation_NorthEast;
-        case 2: return ImPlotLocation_SouthWest;
-        case 3: return ImPlotLocation_SouthEast;
-        case 4: return ImPlotLocation_North;
-        case 5: return ImPlotLocation_South;
-        case 6: return ImPlotLocation_West;
-        case 7: return ImPlotLocation_East;
-        default: return ImPlotLocation_NorthEast;
-        }
-    }
-
-    void drawLegendLocationCombo(const char * id, int & location) {
-        static const char * names[] = {
-            "North West", "North East", "South West", "South East",
-            "North", "South", "West", "East"
-        };
-
-        ImGui::PushItemWidth(130.0f);
-        ImGui::Combo(id, &location, names, IM_ARRAYSIZE(names));
-        ImGui::PopItemWidth();
-    }
-
-    void draw_pie_chart(TimeStat * root, int level) {
-        std::vector<TimeStat*> stats;
-        collect_level_stats(root, level, stats);
-
-        stats.erase(
-            std::remove_if(
-                stats.begin(), stats.end(),
-                [](const TimeStat * stat) {
-                    return !stat || stat->m_ell_total <= 0.0;
-                }),
-            stats.end());
-
-        // Largest cost first. ImPlot keeps the legend in plot order.
-        std::sort(
-            stats.begin(), stats.end(),
-            [](const TimeStat * a, const TimeStat * b) {
-                return a->m_ell_total > b->m_ell_total;
-            });
-
-        if (stats.empty()) {
-            ImGui::TextUnformatted("No selected timer at this level.");
-            return;
-        }
-
-        std::vector<const char*> labels;
-        std::vector<double> values;
-        labels.reserve(stats.size());
-        values.reserve(stats.size());
-
-        for (auto * stat : stats) {
-            labels.push_back(stat->label.c_str());
-            values.push_back(stat->m_ell_total);
-        }
-
-        ImVec2 avail = ImGui::GetContentRegionAvail();
-        const float height = std::max(320.0f, avail.y);
-        const ImVec2 plot_size(std::max(420.0f, avail.x), height);
-
-        if (ImPlot::BeginPlot(
-                "Profiler Timing",
-                plot_size,
-                ImPlotFlags_Equal)) {
-
-            ImPlot::SetupLegend(
-                getLegendLocation(m_timing_legend_location),
-                ImPlotLegendFlags_None);
-
-            ImPlot::PlotPieChart(
-                labels.data(),
-                values.data(),
-                (int)values.size(),
-                0.5,
-                0.5,
-                0.46,
-                "%.1f ms",
-                90.0);
-
-            ImPlot::EndPlot();
-        }
-    }
+    ~ShowStats() override = default;
 
     void draw(MainWindow *) override {
-        m_autofit=d_autofit.getValue();
-        m_timeline=d_timeline.getValue();
-        m_draw_graph=d_draw_graph.getValue();
-        m_show_prev=d_show_previous.getValue();
-        m_min_level=d_min_level.getValue();
-        m_max_level=d_max_level.getValue();
-        ImGui::Text("Scheduler FPS = %d",core::helper::Scheduler::getFPS());
+        drawGlobalToolbar();
 
-        bool main_activated = assist::core::helper::AdvancedTimer::isActivatedTimer();
-        if (ImGui::Checkbox("Activate",&main_activated)) {
-            if (main_activated) assist::core::helper::AdvancedTimer::activateTimer();
-            else assist::core::helper::AdvancedTimer::desactivateTimer();
+        const std::vector<Timer::ThreadInfo> threads = Timer::getThreadInfos();
+        if (threads.empty()) {
+            ImGui::Separator();
+            ImGui::TextDisabled("No instrumented thread has called AdvancedTimer yet.");
+            return;
         }
 
-        if (!main_activated) return;
+        ensureSelectedThread(threads);
+        if (!drawThreadSelector(threads))
+            return;
 
-        auto & recordsMap = assist::core::helper::AdvancedTimer::getRecordsMap();
-        unsigned item_current_idx = 0;
-        std::vector<std::string> m_record_thread_id;
-        for (auto it=recordsMap.cbegin();it!=recordsMap.cend();it++) {
-            if (it->first == m_selected_id) {
-                item_current_idx = m_record_thread_id.size();
-            } else {
-                it->second.desactivate();
+        const Timer::ThreadInfo * info = findThreadInfo(threads, m_selected_id);
+        if (!info)
+            return;
+
+        if (!m_editor_valid)
+            loadEditor(info->config);
+
+        // The last completed snapshot is also used to populate timer selectors.
+        // Capture controls therefore never require the user to type a timer name.
+        const SnapshotPtr snapshot = Timer::getLatestSnapshot(m_selected_id);
+
+        drawCaptureConfiguration(*info, snapshot.get());
+        drawCaptureStatus(*info);
+
+        if (!snapshot) {
+            ImGui::Separator();
+            ImGui::TextDisabled("Waiting for the first completed capture...");
+            drawAuxiliaryWindows(nullptr);
+            return;
+        }
+
+        if (m_selected_row_path.empty()) {
+            const std::string preferred = defaultAnalysisPath(*snapshot);
+            if (!preferred.empty()) {
+                m_selected_row_path = preferred;
+                d_selected_timer.setValue(preferred);
             }
-            m_record_thread_id.push_back(it->second.getName());
+            else if (const TimerStats * hottest = hottestTimer(*snapshot)) {
+                m_selected_row_path = hottest->path;
+                d_selected_timer.setValue(hottest->path);
+            }
         }
 
-        ImGui::PushItemWidth(200.0);
-        visual::comboSelection(m_record_thread_id,item_current_idx,std::string("##Thread Id"));
-        ImGui::PopItemWidth();
+        initializeAnalysisDefaults(*snapshot);
 
+        drawSummary(*snapshot);
+        drawActionToolbar(*snapshot);
+        drawMainTabs(*snapshot);
+        handleCopyShortcut(*snapshot);
+        drawAuxiliaryWindows(snapshot.get());
+    }
 
-        unsigned i=0;
-        for (auto it=recordsMap.cbegin();it!=recordsMap.cend();it++) {
-            if (i==item_current_idx) m_selected_id = it->first;
-            i++;
+private:
+    enum class HotspotMetric {
+        SelfTotal,
+        InclusiveTotal,
+        Mean,
+        Max,
+        StdDev,
+        Calls
+    };
+
+    static const char * scopeName(Timer::CaptureScope scope) {
+        return scope == Timer::CaptureScope::WholeThread
+                   ? "Whole thread"
+                   : "Timer subtree";
+    }
+
+    static const char * windowName(Timer::WindowMode mode) {
+        return mode == Timer::WindowMode::Duration
+                   ? "Duration"
+                   : "Trigger calls";
+    }
+
+    void drawGlobalToolbar() {
+        bool global = Timer::isActivatedTimer();
+        if (ImGui::Checkbox("Profiler enabled", &global)) {
+            if (global) Timer::activateTimer();
+            else Timer::desactivateTimer();
         }
-
-        auto it = assist::core::helper::AdvancedTimer::getRecordsMap().find(m_selected_id);
-        if (it == assist::core::helper::AdvancedTimer::getRecordsMap().end()) return;
-
-        assist::core::helper::AdvancedTimer::TimerRecord & records = assist::core::helper::AdvancedTimer::getRecords(m_selected_id);
-
-        ImGui::SameLine();
-        bool b = d_update.getValue();
-        if(b!=records.isActivated()) {if(b) records.activate();else records.desactivate();}
-        if (ImGui::Checkbox("Update",&b)) {
-            d_update.setValue(b);
-            if (b) {
-                records.activate();
-                m_dataToExport.clear();
-                m_timeStepsToExport.clear();
-            } else records.desactivate();
-        }
-
-        bool captured = false;
-        auto t = core::helper::AdvancedTimer::getTime();
-        if (b && std::chrono::duration_cast<std::chrono::milliseconds>(t - m_last_draw).count() > d_ellapsed.getValue()) {
-            records.swap();
-            records.compress();
-            m_last_draw = t;
-            captured = true;
-        }
-
-        // if (!b) {
-        //     if (m_exportData && m_dataToExport.size()>0) {
-        //         exportStats();
-        //         m_dataToExport.clear();
-        //         m_exportData = false;
-        //     }
-        // }
-
-        ImGui::SameLine();
-        if(ImGui::Checkbox("Show Previous",&m_show_prev)) d_show_previous.setValue(m_show_prev);
 
         ImGui::SameLine();
         ImGui::TextDisabled("|");
         ImGui::SameLine();
-        ImGui::TextUnformatted("Views:");
-        ImGui::SameLine();
-        if (ImGui::Button("Timeline"))
-            m_show_timeline_window = true;
-        ImGui::SameLine();
-        if (ImGui::Button("Timing"))
-            m_show_timing_window = true;
-        ImGui::SameLine();
-        if (ImGui::Button("History"))
-            m_show_history_window = true;
-        ImGui::SameLine();
-        if (ImGui::Button("Filter"))
-            m_draw_filter = !m_draw_filter;
+        ImGui::Text("Scheduler: %d FPS", core::helper::Scheduler::getFPS());
 
-        double freq = d_ellapsed.getValue();
         ImGui::SameLine();
-        ImGui::TextDisabled("|");
-        ImGui::SameLine();
-        ImGui::PushItemWidth(90);
-        if (ImGui::InputDouble("Period (ms)",&freq))
-            d_ellapsed.setValue(freq);
-        ImGui::PopItemWidth();
+        ImGui::TextDisabled("Capture boundaries are independent from GUI refresh.");
+    }
 
-        if (freq == 0) return;
+    void ensureSelectedThread(const std::vector<Timer::ThreadInfo> & threads) {
+        if (findThreadInfo(threads, m_selected_id))
+            return;
+        m_selected_id = threads.front().id;
+        m_editor_valid = false;
+    }
 
-        // ImGui::SameLine();
-        // ImGui::Checkbox("Export data",&m_exportData);
-        // m_exportData = false;
+    bool drawThreadSelector(const std::vector<Timer::ThreadInfo> & threads) {
+        const Timer::ThreadInfo * selected = findThreadInfo(threads, m_selected_id);
+        if (!selected)
+            return false;
 
-        unsigned id = (m_show_prev || !b || captured) ? records.getNotIdWork() : records.getIdWork();
-
-        const std::vector<core::helper::AdvancedTimer::Record> & show_records = records.getRecords(id);
-        const core::helper::AdvancedTimer::Time_t & start = records.getStartPeriod(id);
-
-        if (m_show_prev) {
-            long ell = d_ellapsed.getValue();
-            m_end_prof = records.getStartPeriod(id) + std::chrono::milliseconds(ell);
-        } else {
-            if (b) m_end_prof = assist::core::helper::AdvancedTimer::getTime();
+        // Most ASSIST scenes only profile one instrumented thread. In that case a
+        // combo box is pure noise: show the name as information, not as a setting.
+        if (threads.size() == 1) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("Thread: %s", selected->name.c_str());
+            return true;
         }
 
-        //        const core::helper::AdvancedTimer::TimeStat * stat;
-        //        if (m_show_prev) stat = &assist::core::helper::AdvancedTimer::getLast();
-        //        else stat = &assist::core::helper::AdvancedTimer::getStat();
-
-
-        //        std::cout << "======================================================" << std::endl;
-        //        for (unsigned i=0;i<show_records.size();i++) {
-        //            long time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::time_point_cast<std::chrono::milliseconds>(show_records[i].start).time_since_epoch()).count();
-        //            if (show_records[i].type == core::helper::AdvancedTimer::BEGIN) {
-        //                std::cout << ">(" << time << ")" << show_records[i].label << std::endl;
-        //            } else if (show_records[i].type == core::helper::AdvancedTimer::END)  {
-        //                std::cout << "<(" <<  time << ")" << show_records[i].label << std::endl;
-        //            }
-        //        }
-
-        if (m_draw_filter) {
-            if (!ImGui::Begin("Filter", &m_draw_filter)) {
-                ImGui::End();
-                return;
-            }
-
-            ImGui::BeginTable(" ",2,ImGuiTableFlags_BordersInnerV|ImGuiTableFlags_BordersOuterV);
-            ImGui::TableHeadersRow();
-
-            ImGui::TableSetColumnIndex(0);
-            ImGui::Text("Timer");
-            ImGui::TableSetColumnIndex(1);
-            ImGui::Text("Filter");
-
-            ImGui::TableNextColumn();
-
-            ImGui::TableSetColumnIndex(0);
-            draw_filter(show_records);
-
-            ImGui::TableSetColumnIndex(1);
-            std::set<std::string> toerase;
-
-
-            for (auto it = d_filer.getValue().cbegin();it != d_filer.getValue().cend();it++) {
-                if (ImGui::Button((*it).c_str())) {
-                    toerase.insert(*it);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(220.0f);
+        if (ImGui::BeginCombo("Thread", selected->name.c_str())) {
+            for (const auto & thread : threads) {
+                const bool is_selected = thread.id == m_selected_id;
+                if (ImGui::Selectable(thread.name.c_str(), is_selected)) {
+                    m_selected_id = thread.id;
+                    m_editor_valid = false;
+                    m_selected_row_path.clear();
+                    m_distribution_root_path.clear();
+                    m_frame_root_path.clear();
+                    m_frame_parent_path.clear();
+                    m_timeline_root_path.clear();
+                    m_baseline.reset();
                 }
+                if (is_selected)
+                    ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+        return true;
+    }
+
+    void loadEditor(const CaptureConfig & cfg) {
+        m_editor = cfg;
+        m_editor_valid = true;
+        m_editor_dirty = false;
+
+        d_ellapsed.setValue(cfg.duration_ms);
+        d_history_capacity.setValue(cfg.history_capacity);
+        d_timeline.setValue(cfg.keep_timeline);
+        d_scope_subtree.setValue(cfg.scope == Timer::CaptureScope::TimerSubtree);
+        d_scope_timer.setValue(cfg.scope_timer);
+        d_window_calls.setValue(cfg.window == Timer::WindowMode::TriggerCalls);
+        d_trigger_timer.setValue(cfg.trigger_timer);
+        d_trigger_calls.setValue(static_cast<unsigned>(cfg.trigger_calls));
+        d_run_label.setValue(cfg.run_label);
+    }
+
+    void persistEditorParams() {
+        d_ellapsed.setValue(m_editor.duration_ms);
+        d_history_capacity.setValue(m_editor.history_capacity);
+        d_timeline.setValue(m_editor.keep_timeline);
+        d_scope_subtree.setValue(m_editor.scope == Timer::CaptureScope::TimerSubtree);
+        d_scope_timer.setValue(m_editor.scope_timer);
+        d_window_calls.setValue(m_editor.window == Timer::WindowMode::TriggerCalls);
+        d_trigger_timer.setValue(m_editor.trigger_timer);
+        d_trigger_calls.setValue(static_cast<unsigned>(m_editor.trigger_calls));
+        d_run_label.setValue(m_editor.run_label);
+    }
+
+    void drawCaptureConfiguration(const Timer::ThreadInfo & /*info*/,
+                                  const Snapshot * snapshot) {
+        ImGui::Separator();
+        ImGui::TextUnformatted("CAPTURE UPDATE");
+        ImGui::Separator();
+
+        // Common mode: either close a capture after N completed calls of a
+        // concrete timer, or after a fixed duration. The timer selector is built
+        // from actually observed timers whenever a completed snapshot exists.
+        int mode = m_editor.window == Timer::WindowMode::TriggerCalls ? 0 : 1;
+        ImGui::SetNextItemWidth(165.0f);
+        if (ImGui::Combo("Update every", &mode, "N calls\0N milliseconds\0")) {
+            m_editor.window = mode == 0
+                                  ? Timer::WindowMode::TriggerCalls
+                                  : Timer::WindowMode::Duration;
+            if (m_editor.window == Timer::WindowMode::TriggerCalls)
+                ensureTriggerTimerSelection(snapshot);
+            m_editor_dirty = true;
+        }
+
+        if (m_editor.window == Timer::WindowMode::TriggerCalls) {
+            const std::string previous_trigger = m_editor.trigger_timer;
+            ensureTriggerTimerSelection(snapshot);
+            if (m_editor.trigger_timer != previous_trigger) {
+                m_editor_dirty = true;
+                m_frame_root_path = m_editor.trigger_timer;
+                m_frame_parent_path = m_frame_root_path;
             }
 
-            for (auto it = toerase.cbegin();it != toerase.cend();it++) {
-                d_filer.beginEdit().erase(*it);
-                d_filer.endEdit();
+            ImGui::SameLine();
+            if (drawObservedTimerSelector("Timer", snapshot, m_editor.trigger_timer, 270.0f)) {
+                m_editor_dirty = true;
+                m_frame_root_path = m_editor.trigger_timer;
+                m_frame_parent_path = m_frame_root_path;
             }
+
+            ImGui::SameLine();
+            int calls = static_cast<int>(std::min<std::uint64_t>(
+                m_editor.trigger_calls,
+                static_cast<std::uint64_t>(std::numeric_limits<int>::max())));
+            ImGui::SetNextItemWidth(90.0f);
+            if (ImGui::InputInt("Calls", &calls)) {
+                m_editor.trigger_calls = static_cast<std::uint64_t>(std::max(1, calls));
+                m_editor_dirty = true;
+            }
+        }
+        else {
+            ImGui::SameLine();
+            double duration = m_editor.duration_ms;
+            ImGui::SetNextItemWidth(120.0f);
+            if (ImGui::InputDouble("Milliseconds", &duration, 10.0, 100.0, "%.3f")) {
+                m_editor.duration_ms = std::max(0.001, duration);
+                m_editor_dirty = true;
+            }
+        }
+
+        ImGui::SameLine();
+        if (ImGui::Button("Restart now")) {
+            Timer::restartCapture(m_selected_id);
+            m_action_status = "Capture restarted";
+        }
+
+        ImGui::SameLine();
+        if (ImGui::Button("Advanced..."))
+            m_show_advanced = true;
+
+        // Visible settings are always active.
+        if (m_editor_dirty) {
+            Timer::configureCapture(m_selected_id, m_editor, true);
+            persistEditorParams();
+            m_editor_dirty = false;
+            m_action_status = "Capture settings applied";
+        }
+    }
+
+    void drawCaptureStatus(const Timer::ThreadInfo & /*info*/) {
+        const Timer::ThreadStatus status = Timer::getThreadStatus(m_selected_id);
+        const CaptureConfig cfg = Timer::getCaptureConfig(m_selected_id);
+
+        ImGui::Separator();
+        ImGui::TextDisabled("ACTIVE:");
+        ImGui::SameLine();
+        if (cfg.scope == Timer::CaptureScope::TimerSubtree)
+            ImGui::Text("%s subtree", cfg.scope_timer.empty() ? "<timer>" : cfg.scope_timer.c_str());
+        else
+            ImGui::Text("whole thread");
+        ImGui::SameLine();
+        ImGui::TextDisabled("|");
+        ImGui::SameLine();
+        if (cfg.window == Timer::WindowMode::TriggerCalls) {
+            const std::string boundary = cfg.trigger_timer.empty() ? std::string("top-level timer")
+                                                                   : cfg.trigger_timer;
+            ImGui::Text("%llu calls of %s",
+                        static_cast<unsigned long long>(cfg.trigger_calls), boundary.c_str());
+        }
+        else {
+            ImGui::Text("%.1f ms", cfg.duration_ms);
+        }
+
+        if (!status.recording_enabled) {
+            ImGui::TextDisabled("Paused");
+        }
+        else if (cfg.window == Timer::WindowMode::TriggerCalls) {
+            const std::string boundary = cfg.trigger_timer.empty() ? std::string("top-level timer")
+                                                                   : cfg.trigger_timer;
+            if (status.capture_started) {
+                ImGui::Text("Capturing: %llu / %llu completed calls",
+                            static_cast<unsigned long long>(status.trigger_calls),
+                            static_cast<unsigned long long>(cfg.trigger_calls));
+            }
+            else {
+                ImGui::TextDisabled("Waiting for the next %s call; that call becomes t = 0.",
+                                    boundary.c_str());
+            }
+        }
+        else {
+            if (status.capture_started)
+                ImGui::Text("Capturing: %.1f / %.1f ms", status.elapsed_ms, cfg.duration_ms);
+            else
+                ImGui::TextDisabled("Waiting for the next clean top-level boundary.");
+        }
+
+        ImGui::SameLine();
+        ImGui::TextDisabled("| completed captures: %llu",
+                            static_cast<unsigned long long>(status.completed_captures));
+
+        if (cfg.window == Timer::WindowMode::TriggerCalls)
+            ImGui::TextDisabled("N calls fixes the number of boundary calls; elapsed time is a result.");
+        else
+            ImGui::TextDisabled("Duration fixes elapsed time; the number of timer calls is a result.");
+    }
+
+    void initializeAnalysisDefaults(const Snapshot & snapshot) {
+        if (m_distribution_root_path.empty())
+            m_distribution_root_path = !m_selected_row_path.empty()
+                                           ? m_selected_row_path
+                                           : defaultAnalysisPath(snapshot);
+
+        if (m_frame_root_path.empty())
+            m_frame_root_path = defaultFrameRootPath(snapshot);
+
+        if (m_frame_parent_path.empty())
+            m_frame_parent_path = m_frame_root_path;
+
+        if (m_timeline_root_path.empty())
+            m_timeline_root_path = m_frame_root_path.empty()
+                                       ? defaultAnalysisPath(snapshot)
+                                       : m_frame_root_path;
+    }
+
+    void drawActionToolbar(const Snapshot & snapshot) {
+        ImGui::Separator();
+
+        if (ImGui::Button("Filters"))
+            m_show_filters = true;
+        ImGui::SameLine();
+        if (ImGui::Button("Advanced capture"))
+            m_show_advanced = true;
+        ImGui::SameLine();
+        if (ImGui::Button("Copy capture"))
+            copyMarkdown(snapshot, std::string());
+        ImGui::SameLine();
+        if (ImGui::Button("Copy selected subtree") && !m_selected_row_path.empty())
+            copyMarkdown(snapshot, m_selected_row_path);
+        ImGui::SameLine();
+        if (ImGui::Button("Set baseline")) {
+            m_baseline = std::make_shared<const Snapshot>(snapshot);
+            m_action_status = "Baseline pinned to capture " +
+                              std::to_string(snapshot.capture.index);
+        }
+
+        if (m_baseline) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("Baseline #%llu",
+                                static_cast<unsigned long long>(m_baseline->capture.index));
+        }
+
+        if (!m_selected_row_path.empty()) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("| selected: %s", m_selected_row_path.c_str());
+        }
+
+        if (!m_action_status.empty()) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("| %s", m_action_status.c_str());
+        }
+    }
+
+    void drawMainTabs(const Snapshot & snapshot) {
+        ImGui::Separator();
+        if (!ImGui::BeginTabBar("ProfilerMainTabs"))
+            return;
+
+        if (ImGui::BeginTabItem("Table")) {
+            drawMainTimerTable(snapshot);
+            ImGui::EndTabItem();
+        }
+
+        if (ImGui::BeginTabItem("Diagram")) {
+            drawDiagramWindow(snapshot);
+            ImGui::EndTabItem();
+        }
+
+        if (ImGui::BeginTabItem("Frames")) {
+            drawFramesTab(snapshot);
+            ImGui::EndTabItem();
+        }
+
+        if (ImGui::BeginTabItem("Timeline")) {
+            drawTimelineTab(snapshot);
+            ImGui::EndTabItem();
+        }
+
+        if (ImGui::BeginTabItem("Values")) {
+            drawValuesTab(snapshot);
+            ImGui::EndTabItem();
+        }
+
+        if (ImGui::BeginTabItem("Compare")) {
+            drawCompareTab(snapshot);
+            ImGui::EndTabItem();
+        }
+
+        ImGui::EndTabBar();
+    }
+
+    void drawSummary(const Snapshot & snapshot) {
+        ImGui::Separator();
+        ImGui::TextUnformatted("CAPTURE SUMMARY");
+        ImGui::Separator();
+
+        if (ImGui::BeginTable("CaptureSummary", 7,
+                              ImGuiTableFlags_BordersInnerV |
+                                  ImGuiTableFlags_RowBg |
+                                  ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("Capture");
+            ImGui::TableSetupColumn("Wall ms");
+            ImGui::TableSetupColumn("Measured ms");
+            ImGui::TableSetupColumn("Coverage %");
+            ImGui::TableSetupColumn("Trigger calls");
+            ImGui::TableSetupColumn("Trigger Hz");
+            ImGui::TableSetupColumn("Timers / values");
+            ImGui::TableHeadersRow();
+            ImGui::TableNextRow();
+
+            ImGui::TableSetColumnIndex(0);
+            ImGui::Text("#%llu", static_cast<unsigned long long>(snapshot.capture.index));
+            ImGui::TableSetColumnIndex(1);
+            ImGui::Text("%.3f", snapshot.capture.wall_ms);
+            ImGui::TableSetColumnIndex(2);
+            ImGui::Text("%.3f", snapshot.capture.scope_ms);
+            ImGui::TableSetColumnIndex(3);
+            ImGui::Text("%.2f", snapshot.capture.coverage_percent);
+            ImGui::TableSetColumnIndex(4);
+            ImGui::Text("%llu", static_cast<unsigned long long>(snapshot.capture.trigger_calls));
+            ImGui::TableSetColumnIndex(5);
+            ImGui::Text("%.3f", snapshot.capture.trigger_hz);
+            ImGui::TableSetColumnIndex(6);
+            ImGui::Text("%zu / %zu", snapshot.timers.size(), snapshot.values.size());
 
             ImGui::EndTable();
+        }
 
+        ImGui::TextDisabled("%s | %s | %s",
+                            Timer::formatWallTime(snapshot.capture.created_at).c_str(),
+                            scopeName(snapshot.capture.config.scope),
+                            windowName(snapshot.capture.config.window));
+        if (!snapshot.capture.config.run_label.empty()) {
+            ImGui::SameLine();
+            ImGui::Text("| %s", snapshot.capture.config.run_label.c_str());
+        }
+        if (snapshot.capture.timeline_truncated) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("| timeline truncated; statistics remain complete");
+        }
+    }
+
+    void drawMainTimerTable(const Snapshot & snapshot) {
+        ImGui::Separator();
+        ImGui::TextUnformatted("TIMERS");
+        ImGui::SameLine();
+        ImGui::TextDisabled("Select a row to reuse it in Diagram/Timeline; analysis views are available in the tabs above.");
+        ImGui::Separator();
+
+        const ImGuiTableFlags flags =
+            ImGuiTableFlags_Borders |
+            ImGuiTableFlags_RowBg |
+            ImGuiTableFlags_Resizable |
+            ImGuiTableFlags_ScrollY |
+            ImGuiTableFlags_SizingStretchProp;
+
+        const float available_height = std::max(180.0f, ImGui::GetContentRegionAvail().y);
+        if (!ImGui::BeginTable("ProfilerMainTimers", 11, flags, ImVec2(0.0f, available_height)))
+            return;
+
+        setupMainTimerColumns();
+        ImGui::TableHeadersRow();
+
+        for (const auto & timer : snapshot.timers) {
+            if (timer.parent_path.empty())
+                drawMainHierarchyRow(snapshot, timer, 0u);
+        }
+        ImGui::EndTable();
+    }
+
+    void setupMainTimerColumns() {
+        ImGui::TableSetupColumn("Timer", ImGuiTableColumnFlags_WidthStretch, 2.7f);
+        ImGui::TableSetupColumn("Calls", ImGuiTableColumnFlags_WidthFixed, 66.0f);
+        ImGui::TableSetupColumn("Total ms", ImGuiTableColumnFlags_WidthFixed, 84.0f);
+        ImGui::TableSetupColumn("Self ms", ImGuiTableColumnFlags_WidthFixed, 84.0f);
+        ImGui::TableSetupColumn("Mean", ImGuiTableColumnFlags_WidthFixed, 76.0f);
+        ImGui::TableSetupColumn("StdDev", ImGuiTableColumnFlags_WidthFixed, 76.0f);
+        ImGui::TableSetupColumn("Min", ImGuiTableColumnFlags_WidthFixed, 70.0f);
+        ImGui::TableSetupColumn("Max", ImGuiTableColumnFlags_WidthFixed, 70.0f);
+        ImGui::TableSetupColumn("% parent", ImGuiTableColumnFlags_WidthFixed, 76.0f);
+        ImGui::TableSetupColumn("% capture", ImGuiTableColumnFlags_WidthFixed, 78.0f);
+        ImGui::TableSetupColumn("Hz", ImGuiTableColumnFlags_WidthFixed, 70.0f);
+    }
+
+    void drawMainHierarchyRow(const Snapshot & snapshot,
+                              const TimerStats & timer,
+                              unsigned display_depth) {
+        const bool level_visible = static_cast<int>(timer.level) >= d_min_level.getValue() &&
+                                   static_cast<int>(timer.level) <= d_max_level.getValue();
+        const bool visible = isPathVisible(timer.path) && level_visible;
+        const bool has_children = hasChildren(snapshot, timer.path);
+        const bool expanded = branchExpanded(timer.path);
+
+        if (visible)
+            drawMainTimerRow(timer, has_children, expanded, display_depth);
+
+        if (!has_children || !expanded)
+            return;
+
+        // A filtered parent must not leave an artificial empty indentation level.
+        const unsigned child_depth = display_depth + (visible ? 1u : 0u);
+        for (const auto & child : snapshot.timers) {
+            if (child.parent_path == timer.path)
+                drawMainHierarchyRow(snapshot, child, child_depth);
+        }
+    }
+
+    void drawMainTimerRow(const TimerStats & timer,
+                          bool has_children,
+                          bool expanded,
+                          unsigned display_depth) {
+        ImGui::TableNextRow();
+        ImGui::PushID(timer.path.c_str());
+
+        const bool selected = m_selected_row_path == timer.path;
+        if (selected)
+            ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0,
+                                   ImGui::GetColorU32(ImGuiCol_HeaderActive, 0.35f));
+
+        ImGui::TableSetColumnIndex(0);
+        const float indent = static_cast<float>(display_depth) * 10.0f;
+        if (indent > 0.0f)
+            ImGui::Indent(indent);
+
+        // Reserve exactly one expander slot at every depth. Root is therefore
+        // truly depth 0 and children move by one compact 10 px step only.
+        if (has_children) {
+            if (ImGui::ArrowButton("##expand", expanded ? ImGuiDir_Down : ImGuiDir_Right))
+                m_branch_expanded[timer.path] = !expanded;
+            ImGui::SameLine();
+        }
+        else {
+            ImGui::Dummy(ImVec2(ImGui::GetFrameHeight(), 1.0f));
+            ImGui::SameLine();
+        }
+
+        const std::string selectable = timer.label + "##select";
+        if (ImGui::Selectable(selectable.c_str(), selected,
+                              ImGuiSelectableFlags_SpanAllColumns |
+                                  ImGuiSelectableFlags_AllowOverlap)) {
+            m_selected_row_path = timer.path;
+            d_selected_timer.setValue(timer.path);
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", timer.path.c_str());
+        if (indent > 0.0f)
+            ImGui::Unindent(indent);
+
+        ImGui::TableSetColumnIndex(1); ImGui::Text("%llu", static_cast<unsigned long long>(timer.calls));
+        ImGui::TableSetColumnIndex(2); ImGui::Text("%.3f", timer.total_ms);
+        ImGui::TableSetColumnIndex(3); ImGui::Text("%.3f", timer.self_total_ms);
+        ImGui::TableSetColumnIndex(4); ImGui::Text("%.4f", timer.mean_ms);
+        ImGui::TableSetColumnIndex(5); ImGui::Text("%.4f", timer.stddev_ms);
+        ImGui::TableSetColumnIndex(6); ImGui::Text("%.4f", timer.min_ms);
+        ImGui::TableSetColumnIndex(7); ImGui::Text("%.4f", timer.max_ms);
+        ImGui::TableSetColumnIndex(8); ImGui::Text("%.2f", timer.percent_parent);
+        ImGui::TableSetColumnIndex(9); ImGui::Text("%.2f", timer.percent_scope);
+        ImGui::TableSetColumnIndex(10); ImGui::Text("%.3f", timer.calls_per_second);
+
+        ImGui::PopID();
+    }
+
+    void drawValuesTab(const Snapshot & snapshot) {
+        ImGui::SetNextItemWidth(260.0f);
+        ImGui::InputTextWithHint("##ValueFilter", "filter recorded values...",
+                                 m_value_filter, sizeof(m_value_filter));
+
+        const ImGuiTableFlags flags =
+            ImGuiTableFlags_Borders |
+            ImGuiTableFlags_RowBg |
+            ImGuiTableFlags_Resizable |
+            ImGuiTableFlags_ScrollY;
+
+        if (!ImGui::BeginTable("ProfilerValues", 8, flags, ImVec2(0.0f, 460.0f)))
+            return;
+
+        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 2.5f);
+        ImGui::TableSetupColumn("Samples");
+        ImGui::TableSetupColumn("Last");
+        ImGui::TableSetupColumn("Mean");
+        ImGui::TableSetupColumn("StdDev");
+        ImGui::TableSetupColumn("Min");
+        ImGui::TableSetupColumn("Max");
+        ImGui::TableSetupColumn("Hz");
+        ImGui::TableHeadersRow();
+
+        for (const auto & value : snapshot.values) {
+            if (!filterMatches(value.path, m_value_filter))
+                continue;
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(value.path.c_str());
+            ImGui::TableSetColumnIndex(1); ImGui::Text("%llu", static_cast<unsigned long long>(value.samples));
+            ImGui::TableSetColumnIndex(2); ImGui::Text("%.6g", value.last);
+            ImGui::TableSetColumnIndex(3); ImGui::Text("%.6g", value.mean);
+            ImGui::TableSetColumnIndex(4); ImGui::Text("%.6g", value.stddev);
+            ImGui::TableSetColumnIndex(5); ImGui::Text("%.6g", value.min);
+            ImGui::TableSetColumnIndex(6); ImGui::Text("%.6g", value.max);
+            ImGui::TableSetColumnIndex(7); ImGui::Text("%.3f", value.samples_per_second);
+        }
+
+        ImGui::EndTable();
+    }
+
+    static double eventDuration(const TimelineRecord & event) {
+        return std::max(0.0, event.end_ms - event.start_ms);
+    }
+
+    static const TimelineRecord * findEvent(const Snapshot & snapshot, std::uint64_t event_id) {
+        if (event_id == 0)
+            return nullptr;
+        for (const auto & event : snapshot.timeline)
+            if (event.event_id == event_id)
+                return &event;
+        return nullptr;
+    }
+
+    static bool eventInside(const Snapshot & snapshot,
+                            const TimelineRecord & event,
+                            std::uint64_t ancestor_id) {
+        if (event.event_id == ancestor_id)
+            return true;
+        std::uint64_t parent = event.parent_event_id;
+        std::size_t guard = 0;
+        while (parent != 0 && guard++ <= snapshot.timeline.size()) {
+            if (parent == ancestor_id)
+                return true;
+            const TimelineRecord * p = findEvent(snapshot, parent);
+            if (!p)
+                break;
+            parent = p->parent_event_id;
+        }
+        return false;
+    }
+
+    static std::vector<const TimelineRecord *> concreteCalls(const Snapshot & snapshot,
+                                                              const std::string & path) {
+        std::vector<const TimelineRecord *> calls;
+        for (const auto & event : snapshot.timeline)
+            if (event.path == path)
+                calls.push_back(&event);
+        std::sort(calls.begin(), calls.end(), [](const TimelineRecord * a, const TimelineRecord * b) {
+            if (a->start_ms != b->start_ms) return a->start_ms < b->start_ms;
+            return a->event_id < b->event_id;
+        });
+        return calls;
+    }
+
+    static std::vector<const TimelineRecord *> concreteChildren(const Snapshot & snapshot,
+                                                                 std::uint64_t parent_id) {
+        std::vector<const TimelineRecord *> children;
+        for (const auto & event : snapshot.timeline)
+            if (event.parent_event_id == parent_id)
+                children.push_back(&event);
+        std::sort(children.begin(), children.end(), [](const TimelineRecord * a, const TimelineRecord * b) {
+            if (a->start_ms != b->start_ms) return a->start_ms < b->start_ms;
+            return a->event_id < b->event_id;
+        });
+        return children;
+    }
+
+    static double directChildrenTotal(const Snapshot & snapshot, std::uint64_t parent_id) {
+        double total = 0.0;
+        for (const auto & event : snapshot.timeline)
+            if (event.parent_event_id == parent_id)
+                total += eventDuration(event);
+        return total;
+    }
+
+    void clampInspectedCall(std::size_t count) {
+        if (count == 0) {
+            m_inspect_call = 1;
+            return;
+        }
+        m_inspect_call = std::max(1, std::min(m_inspect_call, static_cast<int>(count)));
+    }
+
+    void drawCallSelector(std::size_t count) {
+        clampInspectedCall(count);
+        ImGui::SetNextItemWidth(90.0f);
+        if (ImGui::InputInt("Call", &m_inspect_call))
+            clampInspectedCall(count);
+        ImGui::SameLine();
+        ImGui::TextDisabled("/ %zu", count);
+        ImGui::SameLine();
+        if (ImGui::SmallButton("<") && m_inspect_call > 1)
+            --m_inspect_call;
+        ImGui::SameLine();
+        if (ImGui::SmallButton(">") && m_inspect_call < static_cast<int>(count))
+            ++m_inspect_call;
+    }
+
+    static double timerDurationInsideFrame(const Snapshot & snapshot,
+                                           const TimelineRecord & frame,
+                                           const std::string & path) {
+        if (frame.path == path)
+            return eventDuration(frame);
+
+        double total = 0.0;
+        for (const auto & event : snapshot.timeline) {
+            if (event.path == path && eventInside(snapshot, event, frame.event_id))
+                total += eventDuration(event);
+        }
+        return total;
+    }
+
+    static std::uint64_t timerCallsInsideFrame(const Snapshot & snapshot,
+                                               const TimelineRecord & frame,
+                                               const std::string & path) {
+        if (frame.path == path)
+            return 1;
+
+        std::uint64_t calls = 0;
+        for (const auto & event : snapshot.timeline) {
+            if (event.path == path && eventInside(snapshot, event, frame.event_id))
+                ++calls;
+        }
+        return calls;
+    }
+
+    void drawFramesTab(const Snapshot & snapshot) {
+        if (snapshot.timeline.empty()) {
+            ImGui::TextDisabled("No per-call data. Enable 'Keep per-call timeline' in Advanced capture settings.");
+            return;
+        }
+
+        if (m_frame_root_path.empty())
+            m_frame_root_path = defaultFrameRootPath(snapshot);
+        ensureAnalysisPath(snapshot, m_frame_root_path);
+
+        ImGui::TextUnformatted("Frame definition");
+        if (drawObservedTimerSelector("Frame root", &snapshot, m_frame_root_path, 430.0f)) {
+            m_frame_parent_path = m_frame_root_path;
+            m_inspect_call = 1;
+        }
+
+        const auto frames = concreteCalls(snapshot, m_frame_root_path);
+        if (frames.empty()) {
+            ImGui::TextDisabled("No retained calls of %s in this capture.", m_frame_root_path.c_str());
+            return;
+        }
+
+        const TimerStats * frame_root_stats = Timer::findTimer(snapshot, m_frame_root_path);
+        const std::uint64_t aggregate_calls = frame_root_stats ? frame_root_stats->calls : 0;
+
+        ImGui::SameLine();
+        ImGui::TextDisabled("%zu concrete calls retained", frames.size());
+
+        const bool root_is_trigger = timerMatchesSelector(snapshot, m_frame_root_path,
+                                                          snapshot.capture.config.trigger_timer);
+        if (snapshot.capture.config.window == Timer::WindowMode::TriggerCalls && root_is_trigger) {
+            ImGui::Text("Capture target: %llu calls of %s | Frames available: %zu",
+                        static_cast<unsigned long long>(snapshot.capture.config.trigger_calls),
+                        snapshot.capture.config.trigger_timer.c_str(),
+                        frames.size());
+            if (frames.size() != static_cast<std::size_t>(snapshot.capture.config.trigger_calls)) {
+                ImGui::TextDisabled("Expected %llu frame calls but retained %zu. Check timeline truncation or the selected path.",
+                                    static_cast<unsigned long long>(snapshot.capture.config.trigger_calls),
+                                    frames.size());
+            }
+        }
+        else {
+            ImGui::Text("Selected frame root was called %llu times in this capture (%zu concrete calls retained).",
+                        static_cast<unsigned long long>(aggregate_calls), frames.size());
+        }
+
+        if (m_frame_parent_path.empty() ||
+            !pathInside(m_frame_parent_path, m_frame_root_path) ||
+            !Timer::findTimer(snapshot, m_frame_parent_path)) {
+            m_frame_parent_path = m_frame_root_path;
+        }
+
+        ImGui::Separator();
+        ImGui::TextUnformatted("Breakdown inside each frame");
+        drawSubtreeTimerSelector("Parent", snapshot, m_frame_root_path,
+                                 m_frame_parent_path, 430.0f);
+
+        const TimerStats * parent = Timer::findTimer(snapshot, m_frame_parent_path);
+        if (!parent)
+            return;
+
+        std::vector<const TimerStats *> children;
+        for (const auto & timer : snapshot.timers) {
+            if (timer.parent_path == parent->path && isPathVisible(timer.path))
+                children.push_back(&timer);
+        }
+        std::sort(children.begin(), children.end(), [](const TimerStats * a, const TimerStats * b) {
+            return a->total_ms > b->total_ms;
+        });
+
+        std::vector<const TimerStats *> curves;
+        curves.push_back(parent);
+        curves.insert(curves.end(), children.begin(), children.end());
+
+        ImGui::TextDisabled("X = call index of the frame root. The parent and all of its direct visible children are plotted automatically.");
+        if (children.empty())
+            ImGui::TextDisabled("The selected parent has no direct visible children; only its own duration is shown.");
+
+        const std::string plot_id = std::string("Per-frame duration###frames_") + m_frame_root_path;
+        if (ImPlot::BeginPlot(plot_id.c_str(), ImVec2(-1.0f, 390.0f))) {
+            ImPlot::SetupAxes("Frame call (0..N)", "Duration inside frame (ms)",
+                              ImPlotAxisFlags_None, ImPlotAxisFlags_AutoFit);
+            // With 100 calls the default visible domain is exactly 0..100.
+            ImPlot::SetupAxisLimits(ImAxis_X1, 0.0,
+                                    std::max(1.0, static_cast<double>(frames.size())),
+                                    ImGuiCond_Once);
+            ImPlot::SetupLegend(ImPlotLocation_NorthEast, ImPlotLegendFlags_None);
+
+            for (const TimerStats * timer : curves) {
+                std::vector<double> x;
+                std::vector<double> y;
+                x.reserve(frames.size());
+                y.reserve(frames.size());
+                for (std::size_t i = 0; i < frames.size(); ++i) {
+                    x.push_back(static_cast<double>(i + 1));
+                    y.push_back(timerDurationInsideFrame(snapshot, *frames[i], timer->path));
+                }
+
+                std::string label;
+                if (timer->path == parent->path)
+                    label = std::string("[parent] ") + timer->label;
+                else
+                    label = std::string("  ") + timer->label;
+                label += "###frame_curve_" + timer->path;
+                ImPlot::PlotLine(label.c_str(), x.data(), y.data(), static_cast<int>(x.size()));
+            }
+            ImPlot::EndPlot();
+        }
+
+        drawCallSelector(frames.size());
+        const TimelineRecord & selected_frame = *frames[static_cast<std::size_t>(m_inspect_call - 1)];
+        ImGui::SameLine();
+        ImGui::TextDisabled("selected frame #%d | duration %.4f ms | capture t=%.3f ms",
+                            m_inspect_call, eventDuration(selected_frame), selected_frame.start_ms);
+
+        ImGui::TextUnformatted("Displayed curves");
+        if (ImGui::BeginTable("FrameAutomaticCurves", 8,
+                              ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                                  ImGuiTableFlags_Resizable |
+                                  ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("Timer", ImGuiTableColumnFlags_WidthStretch, 2.5f);
+            ImGui::TableSetupColumn("Role");
+            ImGui::TableSetupColumn("Calls");
+            ImGui::TableSetupColumn("Calls/frame");
+            ImGui::TableSetupColumn("Mean ms");
+            ImGui::TableSetupColumn("StdDev");
+            ImGui::TableSetupColumn("Min");
+            ImGui::TableSetupColumn("Max");
+            ImGui::TableHeadersRow();
+
+            for (const TimerStats * timer : curves) {
+                Timer::RunningMoments durations;
+                std::uint64_t calls_inside_frames = 0;
+                for (const TimelineRecord * frame : frames) {
+                    durations.add(timerDurationInsideFrame(snapshot, *frame, timer->path));
+                    calls_inside_frames += timerCallsInsideFrame(snapshot, *frame, timer->path);
+                }
+
+                ImGui::TableNextRow();
+                ImGui::PushID(timer->path.c_str());
+
+                ImGui::TableSetColumnIndex(0);
+                const bool is_parent = timer->path == parent->path;
+                if (!is_parent)
+                    ImGui::Indent(12.0f);
+                if (ImGui::Selectable(timer->label.c_str(), false,
+                                      ImGuiSelectableFlags_SpanAllColumns)) {
+                    // Clicking a direct child makes it the new parent and drills
+                    // down one level, exactly like the Diagram tab.
+                    m_frame_parent_path = timer->path;
+                }
+                if (!is_parent)
+                    ImGui::Unindent(12.0f);
+
+                ImGui::TableSetColumnIndex(1);
+                ImGui::TextUnformatted(is_parent ? "parent" : "child");
+                ImGui::TableSetColumnIndex(2);
+                ImGui::Text("%llu", static_cast<unsigned long long>(calls_inside_frames));
+                ImGui::TableSetColumnIndex(3);
+                ImGui::Text("%.3f", frames.empty()
+                                         ? 0.0
+                                         : static_cast<double>(calls_inside_frames) /
+                                               static_cast<double>(frames.size()));
+                ImGui::TableSetColumnIndex(4); ImGui::Text("%.6g", durations.mean);
+                ImGui::TableSetColumnIndex(5); ImGui::Text("%.6g", durations.stddev());
+                ImGui::TableSetColumnIndex(6); ImGui::Text("%.6g", durations.count ? durations.min : 0.0);
+                ImGui::TableSetColumnIndex(7); ImGui::Text("%.6g", durations.count ? durations.max : 0.0);
+
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+
+        ImGui::TextDisabled("Parent path: %s", parent->path.c_str());
+    }
+
+    void drawTimelineTab(const Snapshot & snapshot) {
+        if (snapshot.timeline.empty()) {
+            ImGui::TextDisabled("No timeline data. Enable 'Keep per-call timeline' in Advanced capture settings.");
+            return;
+        }
+
+        ensureAnalysisPath(snapshot, m_timeline_root_path);
+        drawTimerPathSelector("Root timer", snapshot, m_timeline_root_path);
+        if (m_timeline_root_path.empty())
+            return;
+
+        const auto calls = concreteCalls(snapshot, m_timeline_root_path);
+        if (calls.empty()) {
+            ImGui::TextDisabled("No concrete call of this timer was retained.");
+            return;
+        }
+
+        drawCallSelector(calls.size());
+        const TimelineRecord & root = *calls[static_cast<std::size_t>(m_inspect_call - 1)];
+        const double root_duration = eventDuration(root);
+
+        ImGui::TextDisabled("This view shows ONE call. x=0 is exactly the beginning of the selected call; y is nesting depth.");
+        ImGui::Text("%s | call %d/%zu | %.4f ms | capture t=[%.3f, %.3f] ms",
+                    root.path.c_str(), m_inspect_call, calls.size(), root_duration,
+                    root.start_ms, root.end_ms);
+
+        std::vector<const TimelineRecord *> events;
+        for (const auto & event : snapshot.timeline) {
+            if (eventInside(snapshot, event, root.event_id) && isPathVisible(event.path))
+                events.push_back(&event);
+        }
+        std::sort(events.begin(), events.end(), [](const TimelineRecord * a, const TimelineRecord * b) {
+            if (a->start_ms != b->start_ms) return a->start_ms < b->start_ms;
+            if (a->level != b->level) return a->level < b->level;
+            return a->end_ms > b->end_ms;
+        });
+
+        const ImVec2 size(-1.0f, 360.0f);
+        if (ImPlot::BeginPlot("Selected call timeline", size, ImPlotFlags_NoLegend)) {
+            ImPlot::SetupAxes("Time from call start (ms)", "Depth",
+                              ImPlotAxisFlags_None,
+                              ImPlotAxisFlags_AutoFit | ImPlotAxisFlags_NoGridLines);
+            // Force the semantic zero of a call to be the graphical zero too.
+            ImPlot::SetupAxisLimits(ImAxis_X1, 0.0, std::max(1e-9, root_duration), ImGuiCond_Always);
+
+            std::size_t drawn = 0;
+            for (const TimelineRecord * event : events) {
+                if (drawn >= m_timeline_draw_limit)
+                    break;
+                const double relative_level = event->level >= root.level
+                                                  ? static_cast<double>(event->level - root.level)
+                                                  : 0.0;
+                double xs[2] = { event->start_ms - root.start_ms,
+                                 event->end_ms - root.start_ms };
+                double low[2] = { relative_level, relative_level };
+                double high[2] = { relative_level + 0.82, relative_level + 0.82 };
+                const std::string id = event->label + "###call_timeline_" +
+                                       std::to_string(event->event_id);
+                ImPlot::PlotShaded(id.c_str(), xs, low, high, 2);
+                ++drawn;
+            }
+            ImPlot::EndPlot();
+        }
+
+        ImGui::TextDisabled("The table below is the readable form of the same timeline.");
+        if (ImGui::BeginTable("TimelineEvents", 6,
+                              ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                                  ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable,
+                              ImVec2(0.0f, 300.0f))) {
+            ImGui::TableSetupColumn("Timer", ImGuiTableColumnFlags_WidthStretch, 2.6f);
+            ImGui::TableSetupColumn("Start ms");
+            ImGui::TableSetupColumn("Duration ms");
+            ImGui::TableSetupColumn("Self ms");
+            ImGui::TableSetupColumn("% parent");
+            ImGui::TableSetupColumn("Depth");
+            ImGui::TableHeadersRow();
+            for (const TimelineRecord * event : events) {
+                const TimelineRecord * parent = findEvent(snapshot, event->parent_event_id);
+                const double parent_duration = parent ? eventDuration(*parent) : root_duration;
+                const double pct = parent_duration > 0.0
+                                       ? 100.0 * eventDuration(*event) / parent_duration
+                                       : 0.0;
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::Indent(static_cast<float>(event->level - root.level) * 12.0f);
+                ImGui::TextUnformatted(event->label.c_str());
+                ImGui::Unindent(static_cast<float>(event->level - root.level) * 12.0f);
+                ImGui::TableSetColumnIndex(1); ImGui::Text("%.4f", event->start_ms - root.start_ms);
+                ImGui::TableSetColumnIndex(2); ImGui::Text("%.4f", eventDuration(*event));
+                ImGui::TableSetColumnIndex(3); ImGui::Text("%.4f", event->self_ms);
+                ImGui::TableSetColumnIndex(4); ImGui::Text("%.2f", event->event_id == root.event_id ? 100.0 : pct);
+                ImGui::TableSetColumnIndex(5); ImGui::Text("%u", event->level - root.level);
+            }
+            ImGui::EndTable();
+        }
+    }
+
+    void drawConcreteBreakdownRow(const Snapshot & snapshot,
+                                  const TimelineRecord & event,
+                                  const TimelineRecord & root) {
+        const TimelineRecord * parent = findEvent(snapshot, event.parent_event_id);
+        const double duration = eventDuration(event);
+        const double parent_duration = parent ? eventDuration(*parent) : eventDuration(root);
+        const double root_duration = eventDuration(root);
+
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        ImGui::Indent(static_cast<float>(event.level - root.level) * 14.0f);
+        ImGui::TextUnformatted(event.label.c_str());
+        ImGui::Unindent(static_cast<float>(event.level - root.level) * 14.0f);
+        ImGui::TableSetColumnIndex(1); ImGui::Text("%.2f", event.event_id == root.event_id ? 100.0 : (parent_duration > 0.0 ? 100.0 * duration / parent_duration : 0.0));
+        ImGui::TableSetColumnIndex(2); ImGui::Text("%.2f", root_duration > 0.0 ? 100.0 * duration / root_duration : 0.0);
+        ImGui::TableSetColumnIndex(3); ImGui::Text("%.4f", duration);
+        ImGui::TableSetColumnIndex(4); ImGui::Text("%.4f", event.self_ms);
+        ImGui::TableSetColumnIndex(5); ImGui::Text("%.4f", event.start_ms - root.start_ms);
+
+        for (const TimelineRecord * child : concreteChildren(snapshot, event.event_id))
+            drawConcreteBreakdownRow(snapshot, *child, root);
+    }
+
+    void drawAggregateBreakdownRow(const Snapshot & snapshot,
+                                   const TimerStats & timer,
+                                   const TimerStats & root) {
+        double parent_total = root.total_ms;
+        if (!timer.parent_path.empty()) {
+            if (const TimerStats * parent = Timer::findTimer(snapshot, timer.parent_path))
+                parent_total = parent->total_ms;
+        }
+
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        ImGui::Indent(static_cast<float>(timer.level - root.level) * 14.0f);
+        ImGui::TextUnformatted(timer.label.c_str());
+        ImGui::Unindent(static_cast<float>(timer.level - root.level) * 14.0f);
+        ImGui::TableSetColumnIndex(1); ImGui::Text("%.2f", timer.path == root.path ? 100.0 : (parent_total > 0.0 ? 100.0 * timer.total_ms / parent_total : 0.0));
+        ImGui::TableSetColumnIndex(2); ImGui::Text("%.2f", root.total_ms > 0.0 ? 100.0 * timer.total_ms / root.total_ms : 0.0);
+        ImGui::TableSetColumnIndex(3); ImGui::Text("%.4f", timer.total_ms);
+        ImGui::TableSetColumnIndex(4); ImGui::Text("%.4f", timer.self_total_ms);
+        ImGui::TableSetColumnIndex(5); ImGui::Text("%llu", static_cast<unsigned long long>(timer.calls));
+        ImGui::TableSetColumnIndex(6); ImGui::Text("%.4f", timer.mean_ms);
+
+        for (const auto & child : snapshot.timers)
+            if (child.parent_path == timer.path)
+                drawAggregateBreakdownRow(snapshot, child, root);
+    }
+
+    void drawDistributionTab(const Snapshot & snapshot) {
+        ensureAnalysisPath(snapshot, m_distribution_root_path);
+        const TimerStats * aggregate_root = Timer::findTimer(snapshot, m_distribution_root_path);
+        if (!aggregate_root) {
+            ImGui::TextDisabled("No timer available for breakdown.");
+            return;
+        }
+
+        drawTimerPathSelector("Root timer", snapshot, m_distribution_root_path);
+        int mode = m_breakdown_per_call ? 0 : 1;
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(180.0f);
+        if (ImGui::Combo("View", &mode, "One concrete call\0Capture aggregate\0"))
+            m_breakdown_per_call = mode == 0;
+
+        if (m_breakdown_per_call) {
+            const auto calls = concreteCalls(snapshot, m_distribution_root_path);
+            if (calls.empty()) {
+                ImGui::TextDisabled("No concrete calls retained for this timer.");
+                return;
+            }
+            drawCallSelector(calls.size());
+            const TimelineRecord & root = *calls[static_cast<std::size_t>(m_inspect_call - 1)];
+            const double children = directChildrenTotal(snapshot, root.event_id);
+            const double duration = eventDuration(root);
+            const double budget = duration > 0.0 ? 100.0 * (children + root.self_ms) / duration : 0.0;
+
+            ImGui::Text("Call %d/%zu | %.4f ms | direct children %.4f ms | self %.4f ms | budget %.2f%%",
+                        m_inspect_call, calls.size(), duration, children, root.self_ms, budget);
+            ImGui::TextDisabled("Each row is one actual invocation. %% parent is relative to its concrete parent in this call.");
+
+            if (ImGui::BeginTable("ConcreteBreakdown", 6,
+                                  ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                                      ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY,
+                                  ImVec2(0.0f, 520.0f))) {
+                ImGui::TableSetupColumn("Call tree", ImGuiTableColumnFlags_WidthStretch, 2.8f);
+                ImGui::TableSetupColumn("% parent");
+                ImGui::TableSetupColumn("% root");
+                ImGui::TableSetupColumn("Duration ms");
+                ImGui::TableSetupColumn("Self ms");
+                ImGui::TableSetupColumn("Start ms");
+                ImGui::TableHeadersRow();
+                drawConcreteBreakdownRow(snapshot, root, root);
+                ImGui::EndTable();
+            }
+        }
+        else {
+            double direct_children = 0.0;
+            for (const auto & timer : snapshot.timers)
+                if (timer.parent_path == aggregate_root->path)
+                    direct_children += timer.total_ms;
+            const double budget = aggregate_root->total_ms > 0.0
+                                      ? 100.0 * (direct_children + aggregate_root->self_total_ms) /
+                                            aggregate_root->total_ms
+                                      : 0.0;
+            ImGui::Text("%s | %.4f ms over %llu calls | direct children + self = %.2f%%",
+                        aggregate_root->path.c_str(), aggregate_root->total_ms,
+                        static_cast<unsigned long long>(aggregate_root->calls), budget);
+            ImGui::TextDisabled("Aggregated rows combine the same timer path across every call in this capture.");
+
+            if (ImGui::BeginTable("AggregateBreakdown", 7,
+                                  ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                                      ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY,
+                                  ImVec2(0.0f, 520.0f))) {
+                ImGui::TableSetupColumn("Timer tree", ImGuiTableColumnFlags_WidthStretch, 2.8f);
+                ImGui::TableSetupColumn("% parent");
+                ImGui::TableSetupColumn("% root");
+                ImGui::TableSetupColumn("Total ms");
+                ImGui::TableSetupColumn("Self ms");
+                ImGui::TableSetupColumn("Calls");
+                ImGui::TableSetupColumn("Mean ms");
+                ImGui::TableHeadersRow();
+                drawAggregateBreakdownRow(snapshot, *aggregate_root, *aggregate_root);
+                ImGui::EndTable();
+            }
+        }
+    }
+
+    void drawCompareTab(const Snapshot & current) {
+        if (!m_baseline) {
+            ImGui::TextDisabled("Pin a capture with 'Set as baseline' to compare optimization runs.");
+            return;
+        }
+
+        ImGui::Text("Baseline #%llu (%s)  ->  Current #%llu (%s)",
+                    static_cast<unsigned long long>(m_baseline->capture.index),
+                    m_baseline->capture.config.run_label.c_str(),
+                    static_cast<unsigned long long>(current.capture.index),
+                    current.capture.config.run_label.c_str());
+
+        if (ImGui::BeginTable("CompareSummary", 5,
+                              ImGuiTableFlags_Borders |
+                                  ImGuiTableFlags_RowBg)) {
+            ImGui::TableSetupColumn("Metric");
+            ImGui::TableSetupColumn("Baseline");
+            ImGui::TableSetupColumn("Current");
+            ImGui::TableSetupColumn("Delta");
+            ImGui::TableSetupColumn("Delta %");
+            ImGui::TableHeadersRow();
+            compareSummaryRow("Wall ms", m_baseline->capture.wall_ms, current.capture.wall_ms);
+            compareSummaryRow("Measured scope ms", m_baseline->capture.scope_ms, current.capture.scope_ms);
+            compareSummaryRow("Trigger Hz", m_baseline->capture.trigger_hz, current.capture.trigger_hz);
+            ImGui::EndTable();
+        }
+
+        struct CompareRow {
+            std::string path;
+            const TimerStats * before = nullptr;
+            const TimerStats * after = nullptr;
+            double abs_self_delta = 0.0;
+        };
+
+        std::map<std::string, CompareRow> rows;
+        for (const auto & timer : m_baseline->timers) {
+            auto & row = rows[timer.path];
+            row.path = timer.path;
+            row.before = &timer;
+        }
+        for (const auto & timer : current.timers) {
+            auto & row = rows[timer.path];
+            row.path = timer.path;
+            row.after = &timer;
+        }
+
+        std::vector<CompareRow *> ordered;
+        ordered.reserve(rows.size());
+        for (auto & item : rows) {
+            CompareRow & row = item.second;
+            const double before = row.before ? row.before->self_total_ms : 0.0;
+            const double after = row.after ? row.after->self_total_ms : 0.0;
+            row.abs_self_delta = std::abs(after - before);
+            ordered.push_back(&row);
+        }
+        std::sort(ordered.begin(), ordered.end(), [](const CompareRow * a, const CompareRow * b) {
+            return a->abs_self_delta > b->abs_self_delta;
+        });
+
+        const ImGuiTableFlags flags =
+            ImGuiTableFlags_Borders |
+            ImGuiTableFlags_RowBg |
+            ImGuiTableFlags_Resizable |
+            ImGuiTableFlags_ScrollY;
+        if (!ImGui::BeginTable("CompareTimers", 10, flags, ImVec2(0.0f, 420.0f)))
+            return;
+
+        ImGui::TableSetupColumn("Timer", ImGuiTableColumnFlags_WidthStretch, 2.4f);
+        ImGui::TableSetupColumn("Self before");
+        ImGui::TableSetupColumn("Self now");
+        ImGui::TableSetupColumn("Self delta");
+        ImGui::TableSetupColumn("Self delta %");
+        ImGui::TableSetupColumn("Total before");
+        ImGui::TableSetupColumn("Total now");
+        ImGui::TableSetupColumn("Mean before");
+        ImGui::TableSetupColumn("Mean now");
+        ImGui::TableSetupColumn("Calls now");
+        ImGui::TableHeadersRow();
+
+        for (const CompareRow * row : ordered) {
+            const TimerStats zero{};
+            const TimerStats & before = row->before ? *row->before : zero;
+            const TimerStats & after = row->after ? *row->after : zero;
+
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(row->path.c_str());
+            ImGui::TableSetColumnIndex(1); ImGui::Text("%.4f", before.self_total_ms);
+            ImGui::TableSetColumnIndex(2); ImGui::Text("%.4f", after.self_total_ms);
+            ImGui::TableSetColumnIndex(3); ImGui::Text("%+.4f", after.self_total_ms - before.self_total_ms);
+            ImGui::TableSetColumnIndex(4); drawPercentDelta(before.self_total_ms, after.self_total_ms);
+            ImGui::TableSetColumnIndex(5); ImGui::Text("%.4f", before.total_ms);
+            ImGui::TableSetColumnIndex(6); ImGui::Text("%.4f", after.total_ms);
+            ImGui::TableSetColumnIndex(7); ImGui::Text("%.5f", before.mean_ms);
+            ImGui::TableSetColumnIndex(8); ImGui::Text("%.5f", after.mean_ms);
+            ImGui::TableSetColumnIndex(9); ImGui::Text("%llu", static_cast<unsigned long long>(after.calls));
+        }
+
+        ImGui::EndTable();
+    }
+
+    void compareSummaryRow(const char * name, double before, double after) {
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(name);
+        ImGui::TableSetColumnIndex(1); ImGui::Text("%.6g", before);
+        ImGui::TableSetColumnIndex(2); ImGui::Text("%.6g", after);
+        ImGui::TableSetColumnIndex(3); ImGui::Text("%+.6g", after - before);
+        ImGui::TableSetColumnIndex(4); drawPercentDelta(before, after);
+    }
+
+    static void drawPercentDelta(double before, double after) {
+        if (std::abs(before) <= std::numeric_limits<double>::epsilon()) {
+            ImGui::TextDisabled("n/a");
+            return;
+        }
+        ImGui::Text("%+.2f", 100.0 * (after - before) / before);
+    }
+
+    void drawAuxiliaryWindows(const Snapshot * snapshot) {
+        if (m_show_advanced) {
+            if (ImGui::Begin("Profiler - Advanced capture", &m_show_advanced))
+                drawAdvancedCaptureWindow();
             ImGui::End();
         }
 
-
-
-        double ell_total = std::chrono::duration_cast<std::chrono::microseconds>(m_end_prof - start).count();
-        ell_total *= 1.0 / 1000.0;
-        //        stat.m_ell_total = duration;
-        //        if (! records.empty()) {
-        //            stat.m_ell_total = std::chrono::duration_cast<std::chrono::microseconds>(records[records.size()-1].start_time - start).count()/ 1000.0;
-        //        }
-
-        double ell_in_ms = 0.0;
-        for (unsigned i=0;i<show_records.size();i++) {
-            if (show_records[i].type != core::helper::AdvancedTimer::TIMER) continue;
-            if (show_records[i].level != 0) continue;
-            if (! show_records[i].valid) continue;
-            ell_in_ms += std::chrono::duration_cast<std::chrono::microseconds>(show_records[i].end_time - show_records[i].start_time).count();
+        if (m_show_filters && snapshot) {
+            if (ImGui::Begin("Profiler - Filters", &m_show_filters))
+                drawFiltersWindow(*snapshot);
+            ImGui::End();
         }
-        ell_in_ms *= 1.0 / 1000.0;
+    }
 
-        TimeStat m_stat;
-        build_time_stat(show_records,ell_total, m_stat);
+    void drawAdvancedCaptureWindow() {
+        const Timer::ThreadStatus status = Timer::getThreadStatus(m_selected_id);
 
-        const int detected_max_level = std::max(0, getMaxLevel(&m_stat));
-        if (m_graph_level > detected_max_level)
-            m_graph_level = detected_max_level;
-        if (m_graph_level < 0)
-            m_graph_level = 0;
-
-
-        const std::uint64_t history_signature = computeRecordsSignature(show_records);
-        if (!m_have_history_signature || history_signature != m_last_history_signature) {
-            capturePlotHistory(m_stat, ell_total);
-            m_last_history_signature = history_signature;
-            m_have_history_signature = true;
+        bool recording = status.recording_enabled;
+        if (ImGui::Checkbox("Record selected thread", &recording)) {
+            Timer::setThreadCaptureEnabled(m_selected_id, recording);
+            d_update.setValue(recording);
         }
 
-        char exportPath[512];
-        std::snprintf(exportPath,sizeof(exportPath),"%s",d_export_file.getValue().c_str());
-        ImGui::PushItemWidth(300);
-        if(ImGui::InputText("Export file",exportPath,sizeof(exportPath))) d_export_file.setValue(exportPath);
-        ImGui::PopItemWidth();ImGui::SameLine();
-        if(ImGui::Button("Export Markdown")) exportMarkdown(m_stat,ell_total,ell_in_ms);
-        if(!m_export_status.empty()) {ImGui::SameLine();ImGui::TextUnformatted(m_export_status.c_str());}
-
-        ImGui::PushItemWidth(80);
-        if (ImGui::InputInt("min Level",&m_min_level)) {
-            if (m_min_level<0) m_min_level=0;
-            d_min_level.setValue(m_min_level);
+        int scope = m_editor.scope == Timer::CaptureScope::WholeThread ? 0 : 1;
+        ImGui::SetNextItemWidth(180.0f);
+        if (ImGui::Combo("Measured scope", &scope, "Whole thread\0Timer subtree\0")) {
+            m_editor.scope = scope == 0
+                                 ? Timer::CaptureScope::WholeThread
+                                 : Timer::CaptureScope::TimerSubtree;
+            m_editor_dirty = true;
         }
-        ImGui::PopItemWidth();
+        if (m_editor.scope == Timer::CaptureScope::TimerSubtree) {
+            if (inputString("Scope timer", m_editor.scope_timer, 340.0f))
+                m_editor_dirty = true;
+        }
+
+        if (inputString("Run note (optional)", m_editor.run_label, 360.0f))
+            m_editor_dirty = true;
+
+        int history_capacity = static_cast<int>(m_editor.history_capacity);
+        ImGui::SetNextItemWidth(100.0f);
+        if (ImGui::InputInt("Keep captures", &history_capacity)) {
+            m_editor.history_capacity = static_cast<unsigned>(std::max(1, history_capacity));
+            m_editor_dirty = true;
+        }
+
+        bool keep_timeline = m_editor.keep_timeline;
+        if (ImGui::Checkbox("Keep per-call events", &keep_timeline)) {
+            m_editor.keep_timeline = keep_timeline;
+            m_editor_dirty = true;
+        }
+        if (m_editor.keep_timeline) {
+            int max_records = static_cast<int>(std::min<std::size_t>(
+                m_editor.max_timeline_records,
+                static_cast<std::size_t>(std::numeric_limits<int>::max())));
+            ImGui::SetNextItemWidth(120.0f);
+            if (ImGui::InputInt("Max events", &max_records)) {
+                m_editor.max_timeline_records = static_cast<std::size_t>(std::max(1, max_records));
+                m_editor_dirty = true;
+            }
+        }
+
+        char export_path[512];
+        std::snprintf(export_path, sizeof(export_path), "%s", d_export_file.getValue().c_str());
+        ImGui::SetNextItemWidth(360.0f);
+        if (ImGui::InputText("Markdown notebook", export_path, sizeof(export_path)))
+            d_export_file.setValue(export_path);
+
+        if (const SnapshotPtr latest = Timer::getLatestSnapshot(m_selected_id)) {
+            if (ImGui::Button("Append current capture to Markdown")) {
+                std::string error;
+                if (Timer::appendMarkdownReport(d_export_file.getValue(), *latest, &error))
+                    m_action_status = "Appended run to " + d_export_file.getValue();
+                else
+                    m_action_status = error;
+            }
+        }
         ImGui::SameLine();
-        ImGui::PushItemWidth(80);
-        if(ImGui::InputInt("max Level",&m_max_level)) {
-            if (m_max_level<=m_min_level) m_max_level=m_min_level+1;
-            d_max_level.setValue(m_max_level);
-        }
-        ImGui::PopItemWidth();
-
-
-        draw_table(ell_total,ell_in_ms,m_stat);
-
-        drawGraphWindows(show_records, start, m_end_prof, m_stat);
-
-
-        //        ImGui::Separator();
-
-        //        const std::map<std::string, assist::core::helper::AdvancedTimer::ValStat::SPtr > * val;
-        //        if (m_show_prev) val = &assist::core::helper::AdvancedTimer::getLastValStat();
-        //        else val = &assist::core::helper::AdvancedTimer::getValStat();
-
-        //        draw_table_Val(val);
-
-    }
-
-    void print_plot(const core::helper::AdvancedTimer::Record & record,
-                    const core::helper::AdvancedTimer::Time_t & start_period,
-                    const std::string & plot_id) {
-        float level = record.level;
-        float level_up[2] = { level+1, level+1};
-        float level_down[2] = { level, level};
-        float data[2];
-        double start = std::chrono::duration_cast<std::chrono::microseconds>(record.start_time - start_period).count();
-        double end = std::chrono::duration_cast<std::chrono::microseconds>(record.end_time - start_period).count();
-        data[0] = start / 1000.0;
-        data[1] = end / 1000.0;
-
-        ImPlot::PlotShaded(plot_id.c_str(),data,level_down,level_up,2);
-    }
-
-    //    void inline print_plot(const std::vector<core::helper::AdvancedTimer::Record> & records,unsigned i, const core::helper::AdvancedTimer::Time_t & start ) {
-    //        std::string label(records[i].label);
-    ////        std::cout << label << std::endl;
-    ////        if (label == "Timer Clear")
-    ////        std::cout << std::chrono::duration_cast<std::chrono::microseconds>(records[i].start - start).count() / 1000 << std::endl;
-    //        for (unsigned j=i+1;j<records.size();j++) {
-    //            if (records[j].type==core::helper::AdvancedTimer::END &&
-    //                std::string(records[j].label) == label) {
-    //                print_plot(records[i],records[j],start);
-    //                return;
-    //            }
-    //        }
-    ////        std::cerr << "No end step found for " << records[i].label << std::endl;
-    //    }
-
-
-    void inline draw_filter(const std::vector<core::helper::AdvancedTimer::Record> & stat) {
-
-        for (unsigned i=0;i<stat.size();i++) {
-            std::string label(stat[i].label);
-            if (! label.empty()) m_keys_filter.insert(label);
+        if (ImGui::Button("Clear retained captures")) {
+            Timer::clearSnapshotHistory(m_selected_id);
+            m_action_status = "Retained captures cleared";
         }
 
-        for (auto it=m_keys_filter.cbegin();it!=m_keys_filter.cend();it++) {
-            auto it_filter = d_filer.getValue().find(*it);
-            if (it_filter==d_filer.getValue().cend()) {
-                if (ImGui::Button((*it).c_str())) {
-                    d_filer.beginEdit().insert(*it);
-                    d_filer.endEdit();
-                }
-            }
+        if (m_editor_dirty) {
+            Timer::configureCapture(m_selected_id, m_editor, true);
+            persistEditorParams();
+            m_editor_dirty = false;
         }
     }
 
-    void inline draw_timeline(const std::vector<core::helper::AdvancedTimer::Record> & records,
-                              const core::helper::AdvancedTimer::Time_t & start,
-                              const core::helper::AdvancedTimer::Time_t & end) {
-        double freq = d_ellapsed.getValue();
+    void drawFiltersWindow(const Snapshot & snapshot) {
+        if (ImGui::Button("Show all"))
+            m_visibility_overrides.clear();
+        ImGui::SameLine();
+        if (ImGui::Button("Hide selected subtree") && !m_selected_row_path.empty())
+            setPathVisible(m_selected_row_path, false);
+        ImGui::SameLine();
+        if (ImGui::Button("Show selected subtree") && !m_selected_row_path.empty())
+            setPathVisible(m_selected_row_path, true);
 
-        ImVec2 avail = ImGui::GetContentRegionAvail();
-        if (ImPlot::BeginPlot(
-                "Timeline",
-                ImVec2(std::max(420.0f, avail.x), std::max(300.0f, avail.y)),
-                ImPlotFlags_NoInputs)) {
-            ImPlotAxisFlags xflags = ImPlotAxisFlags_NoLabel;
-            float y[2] = { 0.0f, 0.0f };
+        int min_level = d_min_level.getValue();
+        ImGui::SetNextItemWidth(80.0f);
+        if (ImGui::InputInt("Min level", &min_level))
+            d_min_level.setValue(std::max(0, min_level));
+        ImGui::SameLine();
+        int max_level = d_max_level.getValue();
+        ImGui::SetNextItemWidth(80.0f);
+        if (ImGui::InputInt("Max level", &max_level))
+            d_max_level.setValue(std::max(d_min_level.getValue(), max_level));
 
-            if (m_autofit)
-                xflags |= ImPlotAxisFlags_AutoFit;
+        ImGui::SetNextItemWidth(300.0f);
+        ImGui::InputTextWithHint("##FilterListSearch", "search timer path...",
+                                 m_filter_window_text, sizeof(m_filter_window_text));
 
-            ImPlot::SetupAxes("X","Y",xflags,
-                              ImPlotAxisFlags_AutoFit |
-                                  ImPlotAxisFlags_NoTickMarks |
-                                  ImPlotAxisFlags_NoGridLines |
-                                  ImPlotAxisFlags_NoLabel |
-                                  ImPlotAxisFlags_NoTickLabels);
-            ImPlot::SetupAxisLimitsConstraints(ImAxis_X1, 0, freq);
-
-            if (m_autofit) {
-                float autofit[2] = { 0.0f, (float) freq };
-                ImPlot::PlotLine("##autofit",autofit,y,2);
-            }
-
-            if (m_timeline) {
-                double ell = (m_show_prev) ?
-                                 std::chrono::duration_cast<std::chrono::microseconds>(end - start).count() :
-                                 std::chrono::duration_cast<std::chrono::microseconds>(core::helper::AdvancedTimer::getTime() - start).count();
-
-                ell *= 1.0 / 1000.0;
-                float timeline[2] = { 0.0f, (float) ell };
-                ImPlot::PlotLine("Current time",timeline,y,2);
-            }
-
-            std::vector<std::string> paths_by_level;
-
-            for (unsigned i=0;i<records.size();i++) {
-                if (records[i].type != core::helper::AdvancedTimer::TIMER) continue;
-                if (!records[i].valid) continue;
-
-                auto it_filter = d_filer.getValue().find(records[i].label);
-                if (it_filter!=d_filer.getValue().cend()) continue;
-
-                const int level = std::max(0, (int)records[i].level);
-                if ((int)paths_by_level.size() <= level)
-                    paths_by_level.resize(level + 1);
-
-                std::string path;
-                if (level == 0) {
-                    path = std::string("Main/") + records[i].label;
-                } else {
-                    const std::string & parent_path = paths_by_level[level - 1];
-                    path = parent_path.empty()
-                               ? std::string("Main/") + records[i].label
-                               : parent_path + "/" + records[i].label;
-                }
-
-                paths_by_level[level] = path;
-                for (std::size_t j=(std::size_t)level+1;j<paths_by_level.size();++j)
-                    paths_by_level[j].clear();
-
-                if (!isPathSelected(path))
+        if (ImGui::BeginTable("ProfilerFilterTable", 3,
+                              ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                                  ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable,
+                              ImVec2(0.0f, 460.0f))) {
+            ImGui::TableSetupColumn("Visible", ImGuiTableColumnFlags_WidthFixed, 65.0f);
+            ImGui::TableSetupColumn("Timer", ImGuiTableColumnFlags_WidthStretch, 2.8f);
+            ImGui::TableSetupColumn("Level", ImGuiTableColumnFlags_WidthFixed, 60.0f);
+            ImGui::TableHeadersRow();
+            for (const auto & timer : snapshot.timers) {
+                if (!filterMatches(timer.path, m_filter_window_text))
                     continue;
-
-                const std::string plot_id = std::string(records[i].label) + "###" + path;
-                print_plot(records[i],start,plot_id);
+                ImGui::TableNextRow();
+                ImGui::PushID(timer.path.c_str());
+                ImGui::TableSetColumnIndex(0);
+                bool visible = isPathVisible(timer.path);
+                if (ImGui::Checkbox("##visible", &visible))
+                    setPathVisible(timer.path, visible);
+                ImGui::TableSetColumnIndex(1);
+                ImGui::TextUnformatted(timer.path.c_str());
+                ImGui::TableSetColumnIndex(2);
+                ImGui::Text("%u", timer.level);
+                ImGui::PopID();
             }
-
-            ImPlot::EndPlot();
+            ImGui::EndTable();
         }
     }
 
-    bool isBranchExpanded(const TimeStat * stat) const {
-        if (!stat)
-            return true;
+    void drawDiagramWindow(const Snapshot & snapshot) {
+        ensureAnalysisPath(snapshot, m_distribution_root_path);
 
-        auto it = m_branch_expanded.find(stat->path);
-        if (it == m_branch_expanded.end())
-            return true;
-
-        return it->second;
-    }
-
-    void setBranchExpanded(const TimeStat * stat, bool expanded) {
-        if (!stat)
-            return;
-        m_branch_expanded[stat->path] = expanded;
-    }
-
-    void drawHierarchyGuides(int level, float start_x, float step) const {
-        if (level <= 0)
-            return;
-
-        ImDrawList * draw_list = ImGui::GetWindowDrawList();
-        const ImVec2 min = ImGui::GetItemRectMin();
-        const ImVec2 max = ImGui::GetItemRectMax();
-        const ImU32 col = ImGui::GetColorU32(ImGuiCol_Border, 0.55f);
-
-        for (int i = 0; i < level; ++i) {
-            const float x = start_x + step * (float)i + step * 0.5f;
-            draw_list->AddLine(
-                ImVec2(x, min.y - 2.0f),
-                ImVec2(x, max.y + 2.0f),
-                col,
-                1.0f);
+        ImGui::TextUnformatted("Parent timer");
+        drawTimerPathSelector("Parent", snapshot, m_distribution_root_path);
+        if (!m_selected_row_path.empty()) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Use table selection"))
+                m_distribution_root_path = m_selected_row_path;
         }
-    }
 
-    void printTableLineStat(const TimeStat * stat, double total) {
-        auto it_filter = d_filer.getValue().find(stat->label);
-        if (it_filter != d_filer.getValue().cend())
+        const TimerStats * root = Timer::findTimer(snapshot, m_distribution_root_path);
+        if (!root) {
+            ImGui::TextDisabled("No timer selected.");
             return;
+        }
 
-        const bool row_visible =
-            (int)stat->level >= m_min_level &&
-            (int)stat->level <= m_max_level;
+        drawDistributionBreadcrumb(snapshot, *root);
 
-        if (row_visible) {
-            const unsigned nbcall = stat->nb_call;
-            const double ell_in_ms = stat->m_ell_total;
-            const double ell = nbcall ? ell_in_ms / (double)nbcall : 0.0;
-            const double max = stat->m_max;
-
-            ImGui::TableNextRow();
-
-            // Full-row selectable first: keeps the hover/selected feedback that the
-            // original GUI had, without changing graph visibility.
-            ImGui::TableSetColumnIndex(0);
-
-            const bool row_selected = (m_selected_row_path == stat->path);
-            const std::string row_id = "##row_" + stat->path;
-
-            ImGuiSelectableFlags row_flags =
-                ImGuiSelectableFlags_SpanAllColumns |
-                ImGuiSelectableFlags_AllowOverlap;
-
-            // The full-row Selectable is used as an interaction/background layer.
-            // It normally advances the cursor to the next line, so remember the
-            // row position and restore it immediately afterwards. This keeps the
-            // disclosure triangle and checkbox on the SAME physical table row.
-            const ImVec2 row_cursor = ImGui::GetCursorPos();
-
-            if (ImGui::Selectable(
-                    row_id.c_str(),
-                    row_selected,
-                    row_flags,
-                    ImVec2(0.0f, ImGui::GetFrameHeight()))) {
-                m_selected_row_path = stat->path;
-                d_selected_timer.setValue(stat->label);
-            }
-
-            const bool row_hovered = ImGui::IsItemHovered();
-
-            if (row_selected) {
-                ImGui::TableSetBgColor(
-                    ImGuiTableBgTarget_RowBg0,
-                    ImGui::GetColorU32(ImGuiCol_HeaderActive, 0.45f));
-            }
-            else if (row_hovered) {
-                ImGui::TableSetBgColor(
-                    ImGuiTableBgTarget_RowBg0,
-                    ImGui::GetColorU32(ImGuiCol_HeaderHovered, 0.35f));
-            }
-
-            // Restore the cursor after the Selectable overlay so all real widgets
-            // are drawn on the same row, not one line below it.
-            ImGui::SetCursorPos(row_cursor);
-
-            // Column 0: hierarchy triangle + graph checkbox, both indented.
-            ImGui::TableSetColumnIndex(0);
-            const float indent_step = 14.0f;
-            const float base_x = ImGui::GetCursorScreenPos().x;
-            const float indent = std::max(0, stat->level) * indent_step;
-
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent);
-
-            const bool has_children = !stat->m_childs.empty();
-            bool expanded = isBranchExpanded(stat);
-
-            ImGui::PushID(stat->path.c_str());
-            if (has_children) {
-                ImGuiDir dir = expanded ? ImGuiDir_Down : ImGuiDir_Right;
-                if (ImGui::ArrowButton("##branch", dir)) {
-                    expanded = !expanded;
-                    setBranchExpanded(stat, expanded);
-                }
+        std::vector<const TimerStats *> children;
+        double visible_children_total = 0.0;
+        double hidden_children_total = 0.0;
+        for (const auto & timer : snapshot.timers) {
+            if (timer.parent_path != root->path)
+                continue;
+            if (isPathVisible(timer.path)) {
+                children.push_back(&timer);
+                visible_children_total += timer.total_ms;
             }
             else {
-                // Reserve exactly the same horizontal space as the disclosure arrow.
-                ImGui::Dummy(ImVec2(ImGui::GetFrameHeight(), ImGui::GetFrameHeight()));
-            }
-
-            drawHierarchyGuides(
-                std::max(0, stat->level),
-                base_x,
-                indent_step);
-
-            ImGui::SameLine(0.0f, 3.0f);
-
-            bool any_selected = false;
-            bool any_unselected = false;
-            getSubtreeSelectionState(stat, any_selected, any_unselected);
-
-            bool selected = isStatSelected(stat);
-            const bool mixed = any_selected && any_unselected;
-
-            if (mixed)
-                ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, true);
-
-            if (ImGui::Checkbox("##show", &selected))
-                setSubtreeSelection(stat, selected);
-
-            if (mixed)
-                ImGui::PopItemFlag();
-
-            ImGui::PopID();
-
-            ImGui::TableSetColumnIndex(1);
-            ImGui::Text("%d", stat->level);
-
-            ImGui::TableSetColumnIndex(2);
-            ImGui::Text("%u", nbcall);
-
-            ImGui::TableSetColumnIndex(3);
-            ImGui::Text("%0.2f", ell_in_ms);
-
-            ImGui::TableSetColumnIndex(4);
-            ImGui::Text("%0.2f", ell);
-
-            ImGui::TableSetColumnIndex(5);
-            ImGui::Text("%0.2f", max);
-
-            ImGui::TableSetColumnIndex(6);
-            const double parent_total =
-                (stat->parent && stat->parent->m_ell_total > 0.0)
-                    ? stat->parent->m_ell_total
-                    : total;
-            ImGui::Text("%0.2f",
-                        parent_total > 0.0 ? (ell_in_ms / parent_total) * 100.0 : 0.0);
-
-            ImGui::TableSetColumnIndex(7);
-            ImGui::Text("%0.2f",
-                        total > 0.0 ? (ell_in_ms / total) * 100.0 : 0.0);
-
-            ImGui::TableSetColumnIndex(8);
-            ImGui::TextUnformatted(stat->label.c_str());
-        }
-
-        // Collapsing a branch only affects the table. The graph checkbox remains
-        // the sole source of truth for Timeline / Timing / History visibility.
-        if (isBranchExpanded(stat)) {
-            for (auto & child : stat->m_childs)
-                printTableLineStat(child.get(), total);
-        }
-    }
-
-    inline TimeStat * getChild(const std::string & label,TimeStat * stat) {
-        for (auto it=stat->m_childs.cbegin();it!=stat->m_childs.cend();it++) {
-            if ((*it)->label == label) {
-                return (*it).get();
+                hidden_children_total += timer.total_ms;
             }
         }
+        std::sort(children.begin(), children.end(), [](const TimerStats * a, const TimerStats * b) {
+            return a->total_ms > b->total_ms;
+        });
 
-        TimeStat::SPtr child = TimeStat::SPtr(new TimeStat());
-        child->m_ell_total = 0;
-        child->m_max = std::numeric_limits<double>::lowest();
-        child->m_min = std::numeric_limits<double>::max();
-        child->nb_call = 0;
-        child->level = stat->level+1;
-        child->label = label;
-        child->path = stat->path.empty() ? label : stat->path + "/" + label;
-        child->parent = stat;
-        stat->m_childs.push_back(child);
+        const double root_total = std::max(0.0, root->total_ms);
+        double self_total = std::max(0.0, root->self_total_ms);
+        const double accounted = visible_children_total + hidden_children_total + self_total;
+        const double residual = std::max(0.0, root_total - accounted);
 
-        //        std::cout << "CHILD : " << child->label << " : " << child->level << " : " << stat->label << std::endl;
-        return child.get();
-    }
+        ImGui::Text("%s | total %.4f ms | calls %llu | mean %.4f ms",
+                    root->path.c_str(), root_total,
+                    static_cast<unsigned long long>(root->calls), root->mean_ms);
+        ImGui::TextDisabled("Pie = direct children of this node + self time. Percentages are relative to this parent only.");
 
-    inline TimeStat * addChildLevel(const core::helper::AdvancedTimer::Record & record,TimeStat * parent) {
-
-        double duration = std::chrono::duration_cast<std::chrono::microseconds>(record.end_time - record.start_time).count() / 1000.0;
-
-        TimeStat * child = getChild(record.label,parent);
-
-        child->m_ell_total += duration;
-        child->m_duration.push_back(duration);
-        child->nb_call++;
-
-        if (duration>child->m_max) child->m_max = duration;
-        if (duration<child->m_min) child->m_min = duration;
-
-        return child;
-    }
-
-    inline void build_time_stat(const std::vector<core::helper::AdvancedTimer::Record> & records,double total, TimeStat & fullstat) {
-        TimeStat * stat = &fullstat;
-        stat->label = "Main";
-        stat->path = "Main";
-        stat->parent = NULL;
-        stat->nb_call = 1;
-        stat->level = -1;
-        stat->m_ell_total = total;
-
-
-        for (unsigned i=0;i<records.size();i++) {
-            auto it_filter = d_filer.getValue().find(records[i].label);
-            if (it_filter!=d_filer.getValue().cend())  continue;
-            if (records[i].type != core::helper::AdvancedTimer::TIMER) continue;
-            if (! records[i].valid) continue;
-            //            if ((int) records[i].level<m_min_level) continue;
-
-            //            std::cout << "RECORD " << i << " | " << records[i].label << " : " << records[i].level << " | " << stat->level << std::endl;
-
-            while ((int) records[i].level < stat->level+1 &&
-                   stat->parent != NULL)  stat = stat->parent;
-
-            stat = addChildLevel(records[i],stat);
+        std::vector<std::string> label_storage;
+        std::vector<const char *> labels;
+        std::vector<double> values;
+        const auto as_percent = [root_total](double value) {
+            return root_total > 0.0 ? 100.0 * value / root_total : 0.0;
+        };
+        for (const TimerStats * child : children) {
+            label_storage.push_back(child->label + "###diagram_" + child->path);
+            values.push_back(as_percent(child->total_ms));
         }
+        if (self_total > 0.0) {
+            label_storage.push_back("<self>");
+            values.push_back(as_percent(self_total));
+        }
+        if (hidden_children_total > 0.0) {
+            label_storage.push_back("<filtered>");
+            values.push_back(as_percent(hidden_children_total));
+        }
+        if (residual > 1e-9) {
+            label_storage.push_back("<unaccounted>");
+            values.push_back(as_percent(residual));
+        }
+        labels.reserve(label_storage.size());
+        for (const auto & label : label_storage)
+            labels.push_back(label.c_str());
+
+        if (!values.empty() && ImPlot::BeginPlot("Direct children distribution",
+                                                 ImVec2(-1.0f, 340.0f),
+                                                 ImPlotFlags_Equal)) {
+            ImPlot::SetupLegend(ImPlotLocation_NorthEast, ImPlotLegendFlags_None);
+            ImPlot::PlotPieChart(labels.data(), values.data(), static_cast<int>(values.size()),
+                                 0.5, 0.5, 0.44, "%.1f%%", 90.0);
+            ImPlot::EndPlot();
+        }
+
+        if (ImGui::BeginTable("DiagramChildren", 5,
+                              ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                                  ImGuiTableFlags_Resizable)) {
+            ImGui::TableSetupColumn("Child", ImGuiTableColumnFlags_WidthStretch, 2.4f);
+            ImGui::TableSetupColumn("% parent");
+            ImGui::TableSetupColumn("Total ms");
+            ImGui::TableSetupColumn("Self ms");
+            ImGui::TableSetupColumn("Calls");
+            ImGui::TableHeadersRow();
+            for (const TimerStats * child : children) {
+                ImGui::TableNextRow();
+                ImGui::PushID(child->path.c_str());
+                ImGui::TableSetColumnIndex(0);
+                if (ImGui::Selectable(child->label.c_str(), false,
+                                      ImGuiSelectableFlags_SpanAllColumns))
+                    m_distribution_root_path = child->path;
+                ImGui::TableSetColumnIndex(1);
+                ImGui::Text("%.2f", root_total > 0.0 ? 100.0 * child->total_ms / root_total : 0.0);
+                ImGui::TableSetColumnIndex(2); ImGui::Text("%.4f", child->total_ms);
+                ImGui::TableSetColumnIndex(3); ImGui::Text("%.4f", child->self_total_ms);
+                ImGui::TableSetColumnIndex(4); ImGui::Text("%llu", static_cast<unsigned long long>(child->calls));
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+        ImGui::TextDisabled("Select a child in the table to drill down; use the breadcrumb above to go back up.");
     }
 
-    void inline draw_table(double ell_total, double ell_in_ms,const TimeStat & stat) {
-        ImGui::BeginTable("ProfilerTable",9,
-                          ImGuiTableFlags_BordersInnerV |
-                              ImGuiTableFlags_BordersOuterV |
-                              ImGuiTableFlags_RowBg |
-                              ImGuiTableFlags_Resizable);
-        ImGui::TableHeadersRow();
+    void handleCopyShortcut(const Snapshot & snapshot) {
+        ImGuiIO & io = ImGui::GetIO();
+        if (!io.KeyCtrl || io.WantTextInput)
+            return;
+        if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))
+            return;
+        if (!ImGui::IsKeyPressed(ImGuiKey_C, false))
+            return;
 
-        ImGui::TableSetColumnIndex(0);
-        ImGui::Text("Show");
-        ImGui::TableSetColumnIndex(1);
-        ImGui::Text("Level");
-        ImGui::TableSetColumnIndex(2);
-        ImGui::Text("Nb call");
-        ImGui::TableSetColumnIndex(3);
-        ImGui::Text("Time (total ms)");
-        ImGui::TableSetColumnIndex(4);
-        ImGui::Text("Time (/call)");
-        ImGui::TableSetColumnIndex(5);
-        ImGui::Text("Max (ms)");
-        ImGui::TableSetColumnIndex(6);
-        ImGui::Text("Percent (parent)");
-        ImGui::TableSetColumnIndex(7);
-        ImGui::Text("Percent (total)");
-        ImGui::TableSetColumnIndex(8);
-        ImGui::Text("Name");
-
-
-
-
-        //        std::cout << stat->ellTotal()  << std::endl;
-        //		double elapsed = 0;
-        std::string maxDepth("");
-
-        // if (m_exportData) {
-        //     auto itSteps=m_timeStepsToExport.begin();
-        //     for (auto iter=m_dataToExport.begin() ; iter!=m_dataToExport.end() && itSteps!=m_timeStepsToExport.end(); iter++, itSteps++) {
-        //         (*iter).second.push_back(0.0);
-        //         (*itSteps).second.push_back(0);
-        //     }
-        // }
-
-        printTableLineStat(&stat, ell_total);
-
-        ImGui::TableSetColumnWidth(0,140.0f);
-        ImGui::TableSetColumnWidth(1,ImGui::CalcTextSize("Level").x + 8.0f);
-        ImGui::TableSetColumnWidth(2,ImGui::CalcTextSize("Nb call").x + 8.0f);
-        ImGui::TableSetColumnWidth(3,ImGui::CalcTextSize("Time (total ms)").x + 8.0f);
-        ImGui::TableSetColumnWidth(4,ImGui::CalcTextSize("Time (/call)").x + 8.0f);
-        ImGui::TableSetColumnWidth(5,ImGui::CalcTextSize("Max (ms)").x + 8.0f);
-        ImGui::TableSetColumnWidth(6,ImGui::CalcTextSize("Percent (parent)").x + 8.0f);
-        ImGui::TableSetColumnWidth(7,ImGui::CalcTextSize("Percent (total)").x + 8.0f);
-
-
-        ImGui::EndTable();
-        ImGui::Separator();
-
-        ImGui::BeginTable("TOTALS",4,ImGuiTableFlags_Resizable|ImGuiTableFlags_SizingStretchProp);
-        ImGui::TableHeadersRow();
-
-
-
-        ImGui::TableSetColumnIndex(0);
-        ImGui::Text("TOTAL TIME : %.2f",ell_total);
-        ImGui::TableSetColumnIndex(1);
-        ImGui::Text("IDLE TIME : %.2f",ell_total - ell_in_ms);
-        ImGui::TableSetColumnIndex(2);
-
-        ImGui::Text("PERCENT IDLE : %.2f",(1.0 - (ell_in_ms/ell_total))*100);
-
-        ImGui::TableSetColumnIndex(3);
-        ImGuiIO& io = ImGui::GetIO();
-        ImGui::Text("Gui FPS %f ",io.Framerate);
-        ImGui::EndTable();
+        copyMarkdown(snapshot, m_selected_row_path);
     }
 
-    // void exportStats() {
-    //     std::cout << "inside exportStats" << std::endl;
-    //     namespace fs = std::filesystem;
+    void copyMarkdown(const Snapshot & snapshot, const std::string & root) {
+        const std::string text = Timer::snapshotToMarkdown(snapshot, root);
+        ImGui::SetClipboardText(text.c_str());
+        m_action_status = root.empty()
+                              ? "Capture copied to clipboard"
+                              : "Selected subtree copied to clipboard";
+    }
 
+    static const Timer::ThreadInfo * findThreadInfo(
+        const std::vector<Timer::ThreadInfo> & threads,
+        const std::thread::id & id) {
+        for (const auto & info : threads) {
+            if (info.id == id)
+                return &info;
+        }
+        return nullptr;
+    }
 
-    //     std::string idstr;
-    //     auto & recordsMap = assist::core::helper::AdvancedTimer::getRecordsMap();
-
-    //     for (auto it=recordsMap.cbegin();it!=recordsMap.cend();it++) {
-    //         if (it->first == m_selected_id) {
-    //             idstr = it->second.getName();
-    //         }
-    //     }
-
-    //     std::string filenamePy = "./Exported_Stats_" + std::string(m_exportFileOption) + "_" + idstr + ".py";
-    //     std::ofstream myfile;
-    //     myfile.open(filenamePy);
-    //     myfile << "labels_" << std::string(m_exportFileOption) << " = [" << std::endl;
-
-    //     // First writing a list of labels
-    //     for (auto it=m_dataToExport.cbegin(); it!=m_dataToExport.cend(); ) {
-    //         myfile <<  "'" << (*it).first.c_str() <<  "'";
-    //         it++;
-    //         if (it!=m_dataToExport.cend()) myfile << " , ";
-    //     }
-    //     myfile << "]" << std::endl;
-    //     myfile << std::endl;
-
-    //     // Then writing a list of lists of data, related to the labels
-    //     myfile << "data_" << std::string(m_exportFileOption) << " = [" << std::endl;
-    //     for (auto it=m_dataToExport.cbegin(); it!=m_dataToExport.cend(); ) {
-    //         myfile << "[";
-    //         for (unsigned i=0; i<(*it).second.size()-1; i++) {
-    //             myfile << (*it).second[i] << " , ";
-    //         }
-    //         myfile << (*it).second[(*it).second.size()-1] << "]";
-
-    //         it++;
-    //         if (it!=m_dataToExport.cend()) myfile << " , ";
-    //     }
-    //     myfile << "]" << std::endl;
-    //     myfile << std::endl;
-
-
-    //     // Then writing the recorded "time steps" at which computations were performed
-    //     myfile << "steps_" << std::string(m_exportFileOption) << " = [" << std::endl;
-    //     for (auto it=m_timeStepsToExport.cbegin(); it!=m_timeStepsToExport.cend(); ) {
-    //         myfile << "[";
-    //         for (unsigned i=0; i<(*it).second.size()-1; i++) {
-    //             myfile << (*it).second[i] << " , ";
-    //         }
-    //         myfile << (*it).second[(*it).second.size()-1] << "]";
-
-    //         it++;
-    //         if (it!=m_timeStepsToExport.cend()) myfile << " , ";
-    //     }
-    //     myfile << "]" << std::endl;
-
-
-
-    //     myfile.close();
-
-    //     std::cout << "data exported" << std::endl;
-    // }
-
-
-private:
-    struct PlotHistorySample {
-        unsigned index = 0;
-        double total = 0.0;
-        std::map<std::string,double> timers;
-        std::map<std::string,int> levels;
-        std::map<std::string,std::string> labels;
-    };
-
-    bool isPathSelected(const std::string & path) const {
-        if (path.empty())
+    static bool filterMatches(const std::string & text, const char * filter) {
+        if (!filter || !*filter)
             return true;
 
+        std::string haystack = text;
+        std::string needle = filter;
+        std::transform(haystack.begin(), haystack.end(), haystack.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        std::transform(needle.begin(), needle.end(), needle.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return haystack.find(needle) != std::string::npos;
+    }
+
+    static bool inputString(const char * label, std::string & value, float width) {
+        char buffer[512];
+        std::snprintf(buffer, sizeof(buffer), "%s", value.c_str());
+        ImGui::SetNextItemWidth(width);
+        if (!ImGui::InputText(label, buffer, sizeof(buffer)))
+            return false;
+        value = buffer;
+        return true;
+    }
+
+    static bool pathInside(const std::string & path, const std::string & root) {
+        if (root.empty())
+            return true;
+        if (path == root)
+            return true;
+        return path.size() > root.size() &&
+               path.compare(0, root.size(), root) == 0 &&
+               path[root.size()] == '/';
+    }
+
+    std::string defaultAnalysisPath(const Snapshot & snapshot) const {
+        const std::string & requested = snapshot.capture.config.scope_timer;
+        if (!requested.empty()) {
+            for (const auto & timer : snapshot.timers)
+                if (timer.path == requested)
+                    return timer.path;
+            for (const auto & timer : snapshot.timers)
+                if (timer.label == requested)
+                    return timer.path;
+        }
+
+        // Sofa is the most useful default for the ASSIST/SOFA bridge when it is
+        // present, even in a whole-thread capture.
+        for (const auto & timer : snapshot.timers)
+            if (timer.label == "Sofa" && timer.parent_path.empty())
+                return timer.path;
+
+        for (const auto & timer : snapshot.timers)
+            if (timer.parent_path.empty())
+                return timer.path;
+
+        return snapshot.timers.empty() ? std::string() : snapshot.timers.front().path;
+    }
+
+    void ensureAnalysisPath(const Snapshot & snapshot, std::string & path) const {
+        if (!path.empty() && Timer::findTimer(snapshot, path))
+            return;
+        path = defaultAnalysisPath(snapshot);
+    }
+
+    static const TimerStats * findTimerBySelector(const Snapshot & snapshot,
+                                                  const std::string & selector) {
+        if (selector.empty())
+            return nullptr;
+        if (const TimerStats * exact = Timer::findTimer(snapshot, selector))
+            return exact;
+        for (const auto & timer : snapshot.timers) {
+            if (timer.label == selector)
+                return &timer;
+        }
+        return nullptr;
+    }
+
+    static bool timerMatchesSelector(const Snapshot & snapshot,
+                                     const std::string & path,
+                                     const std::string & selector) {
+        const TimerStats * timer = Timer::findTimer(snapshot, path);
+        if (!timer)
+            return false;
+        return timer->path == selector || timer->label == selector;
+    }
+
+    std::string defaultFrameRootPath(const Snapshot & snapshot) const {
+        if (snapshot.capture.config.window == Timer::WindowMode::TriggerCalls) {
+            if (const TimerStats * trigger =
+                    findTimerBySelector(snapshot, snapshot.capture.config.trigger_timer))
+                return trigger->path;
+        }
+        return defaultAnalysisPath(snapshot);
+    }
+
+    void ensureTriggerTimerSelection(const Snapshot * snapshot) {
+        if (!snapshot || snapshot->timers.empty()) {
+            if (m_editor.trigger_timer.empty())
+                m_editor.trigger_timer = "Sofa";
+            return;
+        }
+
+        if (const TimerStats * current = findTimerBySelector(*snapshot, m_editor.trigger_timer)) {
+            m_editor.trigger_timer = current->path;
+            return;
+        }
+
+        for (const auto & timer : snapshot->timers) {
+            if (timer.label == "Sofa") {
+                m_editor.trigger_timer = timer.path;
+                return;
+            }
+        }
+
+        for (const auto & timer : snapshot->timers) {
+            if (timer.parent_path.empty()) {
+                m_editor.trigger_timer = timer.path;
+                return;
+            }
+        }
+
+        m_editor.trigger_timer = snapshot->timers.front().path;
+    }
+
+    static bool drawObservedTimerSelector(const char * label,
+                                          const Snapshot * snapshot,
+                                          std::string & path,
+                                          float width) {
+        ImGui::SetNextItemWidth(width);
+
+        if (!snapshot || snapshot->timers.empty()) {
+            const char * preview = path.empty() ? "<waiting for timers>" : path.c_str();
+            if (ImGui::BeginCombo(label, preview)) {
+                if (!path.empty()) {
+                    ImGui::Selectable(path.c_str(), true);
+                    ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+            return false;
+        }
+
+        const TimerStats * selected = findTimerBySelector(*snapshot, path);
+        const char * preview = selected ? selected->path.c_str() : "<timer>";
+
+        bool changed = false;
+        if (ImGui::BeginCombo(label, preview)) {
+            for (const auto & timer : snapshot->timers) {
+                const bool is_selected = selected && timer.path == selected->path;
+                const std::string entry =
+                    timer.path + "  [" + std::to_string(timer.calls) + " calls]##observed_" + timer.path;
+                if (ImGui::Selectable(entry.c_str(), is_selected)) {
+                    path = timer.path;
+                    changed = true;
+                }
+                if (is_selected)
+                    ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+        return changed;
+    }
+
+    static bool drawSubtreeTimerSelector(const char * label,
+                                         const Snapshot & snapshot,
+                                         const std::string & root,
+                                         std::string & path,
+                                         float width) {
+        const TimerStats * selected = Timer::findTimer(snapshot, path);
+        const char * preview = selected ? selected->path.c_str() : "<timer>";
+        bool changed = false;
+
+        ImGui::SetNextItemWidth(width);
+        if (ImGui::BeginCombo(label, preview)) {
+            for (const auto & timer : snapshot.timers) {
+                if (!pathInside(timer.path, root))
+                    continue;
+                const bool is_selected = timer.path == path;
+                const std::string entry =
+                    timer.path + "  [" + std::to_string(timer.calls) + " calls]##subtree_" + timer.path;
+                if (ImGui::Selectable(entry.c_str(), is_selected)) {
+                    path = timer.path;
+                    changed = true;
+                }
+                if (is_selected)
+                    ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+        return changed;
+    }
+
+    static void drawTimerPathSelector(const char * label,
+                                      const Snapshot & snapshot,
+                                      std::string & path) {
+        const TimerStats * selected = Timer::findTimer(snapshot, path);
+        const char * preview = selected ? selected->path.c_str() : "<timer>";
+        ImGui::SetNextItemWidth(360.0f);
+        if (ImGui::BeginCombo(label, preview)) {
+            for (const auto & timer : snapshot.timers) {
+                const bool is_selected = timer.path == path;
+                if (ImGui::Selectable(timer.path.c_str(), is_selected))
+                    path = timer.path;
+                if (is_selected)
+                    ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+    }
+
+    void drawDistributionBreadcrumb(const Snapshot & snapshot, const TimerStats & current) {
+        std::vector<const TimerStats *> chain;
+        const TimerStats * node = &current;
+        while (node) {
+            chain.push_back(node);
+            if (node->parent_path.empty())
+                break;
+            node = Timer::findTimer(snapshot, node->parent_path);
+        }
+        std::reverse(chain.begin(), chain.end());
+
+        ImGui::TextDisabled("Distribution:");
+        ImGui::SameLine();
+        for (std::size_t i = 0; i < chain.size(); ++i) {
+            if (i > 0) {
+                ImGui::TextDisabled(">");
+                ImGui::SameLine();
+            }
+            ImGui::PushID(chain[i]->path.c_str());
+            if (ImGui::SmallButton(chain[i]->label.c_str()))
+                m_distribution_root_path = chain[i]->path;
+            ImGui::PopID();
+            if (i + 1 < chain.size())
+                ImGui::SameLine();
+        }
+    }
+
+    bool branchExpanded(const std::string & path) const {
+        auto found = m_branch_expanded.find(path);
+        return found == m_branch_expanded.end() ? true : found->second;
+    }
+
+    static bool hasChildren(const Snapshot & snapshot, const std::string & path) {
+        for (const auto & timer : snapshot.timers) {
+            if (timer.parent_path == path)
+                return true;
+        }
+        return false;
+    }
+
+    bool isPathVisible(const std::string & path) const {
         std::string current = path;
         while (!current.empty()) {
-            auto it = m_selection_overrides.find(current);
-            if (it != m_selection_overrides.end())
-                return it->second;
-
+            auto found = m_visibility_overrides.find(current);
+            if (found != m_visibility_overrides.end())
+                return found->second;
             const std::size_t slash = current.rfind('/');
             if (slash == std::string::npos)
                 break;
@@ -1075,436 +1872,74 @@ private:
         return true;
     }
 
-    bool isStatSelected(const TimeStat * stat) const {
-        return stat && isPathSelected(stat->path);
-    }
-
-    void eraseDescendantSelectionOverrides(const std::string & path) {
+    void setPathVisible(const std::string & path, bool visible) {
         const std::string prefix = path + "/";
-        for (auto it = m_selection_overrides.begin(); it != m_selection_overrides.end(); ) {
+        for (auto it = m_visibility_overrides.begin(); it != m_visibility_overrides.end();) {
             if (it->first.compare(0, prefix.size(), prefix) == 0)
-                it = m_selection_overrides.erase(it);
+                it = m_visibility_overrides.erase(it);
             else
                 ++it;
         }
+        m_visibility_overrides[path] = visible;
     }
 
-    void setSubtreeSelection(const TimeStat * stat, bool selected) {
-        if (!stat)
-            return;
-        eraseDescendantSelectionOverrides(stat->path);
-        m_selection_overrides[stat->path] = selected;
+    static const TimerStats * hottestTimer(const Snapshot & snapshot) {
+        const TimerStats * best = nullptr;
+        for (const auto & timer : snapshot.timers) {
+            if (!best || timer.self_total_ms > best->self_total_ms)
+                best = &timer;
+        }
+        return best;
     }
 
-    void getSubtreeSelectionState(const TimeStat * stat,
-                                  bool & any_selected,
-                                  bool & any_unselected) const {
-        if (!stat)
-            return;
-        if (isStatSelected(stat))
-            any_selected = true;
-        else
-            any_unselected = true;
-        for (const auto & child : stat->m_childs)
-            getSubtreeSelectionState(child.get(), any_selected, any_unselected);
+    double hotspotValue(const TimerStats & timer) const {
+        switch (m_hotspot_metric) {
+        case HotspotMetric::SelfTotal:       return timer.self_total_ms;
+        case HotspotMetric::InclusiveTotal:  return timer.total_ms;
+        case HotspotMetric::Mean:            return timer.mean_ms;
+        case HotspotMetric::Max:             return timer.max_ms;
+        case HotspotMetric::StdDev:          return timer.stddev_ms;
+        case HotspotMetric::Calls:           return static_cast<double>(timer.calls);
+        }
+        return timer.self_total_ms;
     }
 
-    int getMaxLevel(const TimeStat * stat) const {
-        if (!stat)
-            return -1;
-        int result = stat->level;
-        for (const auto & child : stat->m_childs)
-            result = std::max(result, getMaxLevel(child.get()));
-        return result;
-    }
 
-    void collectPlotHistoryValues(const TimeStat * stat, PlotHistorySample & sample) const {
-        if (!stat)
-            return;
-        if (stat->level >= 0) {
-            sample.timers[stat->path] = stat->m_ell_total;
-            sample.levels[stat->path] = stat->level;
-            sample.labels[stat->path] = stat->label;
-        }
-        for (const auto & child : stat->m_childs)
-            collectPlotHistoryValues(child.get(), sample);
-    }
-
-    void capturePlotHistory(const TimeStat & stat, double total) {
-        PlotHistorySample sample;
-        sample.index = m_plot_history_index++;
-        sample.total = total;
-        collectPlotHistoryValues(&stat, sample);
-        m_plot_history.push_back(std::move(sample));
-
-        const unsigned capacity = std::max(1u, d_history_capacity.getValue());
-        while (m_plot_history.size() > capacity)
-            m_plot_history.pop_front();
-    }
-
-    std::uint64_t computeRecordsSignature(
-        const std::vector<core::helper::AdvancedTimer::Record> & records) const {
-        std::uint64_t h = 1469598103934665603ull;
-        auto mix = [&h](std::uint64_t v) {
-            h ^= v;
-            h *= 1099511628211ull;
-        };
-
-        for (const auto & record : records) {
-            if (record.type != core::helper::AdvancedTimer::TIMER || !record.valid)
-                continue;
-
-            const std::string label(record.label);
-            for (unsigned char c : label)
-                mix((std::uint64_t)c);
-
-            mix((std::uint64_t)(record.level + 1));
-
-            const auto begin_us =
-                std::chrono::duration_cast<std::chrono::microseconds>(
-                    record.start_time.time_since_epoch()).count();
-            const auto end_us =
-                std::chrono::duration_cast<std::chrono::microseconds>(
-                    record.end_time.time_since_epoch()).count();
-
-            mix((std::uint64_t)begin_us);
-            mix((std::uint64_t)end_us);
-        }
-
-        return h;
-    }
-
-    void drawPlotHistory() {
-        if (m_plot_history.empty()) {
-            ImGui::TextUnformatted("No profiler history yet.");
-            return;
-        }
-
-        ImVec2 avail = ImGui::GetContentRegionAvail();
-        const ImVec2 plot_size(
-            std::max(420.0f, avail.x),
-            std::max(300.0f, avail.y));
-
-        if (!ImPlot::BeginPlot(
-                "Timing history",
-                plot_size)) {
-            return;
-        }
-
-        ImPlotAxisFlags xflags = m_autofit ? ImPlotAxisFlags_AutoFit : ImPlotAxisFlags_None;
-        ImPlotAxisFlags yflags = m_autofit ? ImPlotAxisFlags_AutoFit : ImPlotAxisFlags_None;
-        ImPlot::SetupAxes("Sample", "Time (ms)", xflags, yflags);
-        ImPlot::SetupLegend(
-            getLegendLocation(m_history_legend_location),
-            ImPlotLegendFlags_None);
-
-        struct HistorySeries {
-            std::string path;
-            std::string label;
-            double sort_cost = 0.0;
-        };
-
-        std::map<std::string,std::string> labels;
-        std::map<std::string,double> latest_cost;
-
-        // The legend is ordered by the most recent available cost.
-        for (auto sample_it = m_plot_history.rbegin();
-             sample_it != m_plot_history.rend();
-             ++sample_it) {
-
-            for (const auto & level_pair : sample_it->levels) {
-                if (level_pair.second != m_graph_level)
-                    continue;
-                if (!isPathSelected(level_pair.first))
-                    continue;
-
-                auto value_it = sample_it->timers.find(level_pair.first);
-                if (value_it == sample_it->timers.end())
-                    continue;
-
-                if (latest_cost.find(level_pair.first) == latest_cost.end())
-                    latest_cost[level_pair.first] = value_it->second;
-
-                auto label_it = sample_it->labels.find(level_pair.first);
-                if (label_it != sample_it->labels.end())
-                    labels[level_pair.first] = label_it->second;
-            }
-        }
-
-        std::vector<HistorySeries> series;
-        series.reserve(latest_cost.size());
-
-        for (const auto & item : latest_cost) {
-            HistorySeries s;
-            s.path = item.first;
-            s.label = labels.count(item.first) ? labels[item.first] : item.first;
-            s.sort_cost = item.second;
-            series.push_back(std::move(s));
-        }
-
-        std::sort(
-            series.begin(), series.end(),
-            [](const HistorySeries & a, const HistorySeries & b) {
-                return a.sort_cost > b.sort_cost;
-            });
-
-        for (const HistorySeries & series_item : series) {
-            std::vector<double> xs;
-            std::vector<double> ys;
-            xs.reserve(m_plot_history.size());
-            ys.reserve(m_plot_history.size());
-
-            for (const auto & sample : m_plot_history) {
-                auto value_it = sample.timers.find(series_item.path);
-                if (value_it == sample.timers.end())
-                    continue;
-
-                xs.push_back((double)sample.index);
-                ys.push_back(value_it->second);
-            }
-
-            if (xs.empty())
-                continue;
-
-            const std::string plot_label =
-                series_item.label + "###history_" + series_item.path;
-
-            ImPlot::PlotLine(
-                plot_label.c_str(),
-                xs.data(),
-                ys.data(),
-                (int)xs.size());
-        }
-
-        ImPlot::EndPlot();
-    }
-
-    void drawGraphWindows(
-        const std::vector<core::helper::AdvancedTimer::Record> & records,
-        const core::helper::AdvancedTimer::Time_t & start,
-        const core::helper::AdvancedTimer::Time_t & end,
-        TimeStat & stat) {
-
-        if (m_show_timeline_window) {
-            if (ImGui::Begin("Profiler Timeline", &m_show_timeline_window)) {
-                if(ImGui::Checkbox("AutoFit##Timeline", &m_autofit))
-                    d_autofit.setValue(m_autofit);
-
-                ImGui::SameLine();
-                if(ImGui::Checkbox("Current time##Timeline", &m_timeline))
-                    d_timeline.setValue(m_timeline);
-
-                ImGui::Separator();
-                draw_timeline(records, start, end);
-            }
-            ImGui::End();
-        }
-
-        if (m_show_timing_window) {
-            if (ImGui::Begin("Profiler Timing", &m_show_timing_window)) {
-                const int max_level = std::max(0, getMaxLevel(&stat));
-
-                ImGui::PushItemWidth(80.0f);
-                if (ImGui::InputInt("Level##Timing", &m_graph_level)) {
-                    if (m_graph_level < 0) m_graph_level = 0;
-                    if (m_graph_level > max_level) m_graph_level = max_level;
-                }
-                ImGui::PopItemWidth();
-
-                ImGui::SameLine();
-                ImGui::TextUnformatted("Legend");
-                ImGui::SameLine();
-                drawLegendLocationCombo("##TimingLegend", m_timing_legend_location);
-
-                ImGui::Separator();
-                draw_pie_chart(&stat, m_graph_level);
-            }
-            ImGui::End();
-        }
-
-        if (m_show_history_window) {
-            if (ImGui::Begin("Profiler History", &m_show_history_window)) {
-                const int max_level = std::max(0, getMaxLevel(&stat));
-
-                ImGui::PushItemWidth(80.0f);
-                if (ImGui::InputInt("Level##History", &m_graph_level)) {
-                    if (m_graph_level < 0) m_graph_level = 0;
-                    if (m_graph_level > max_level) m_graph_level = max_level;
-                }
-                ImGui::PopItemWidth();
-
-                ImGui::SameLine();
-                if(ImGui::Checkbox("AutoFit##History", &m_autofit))
-                    d_autofit.setValue(m_autofit);
-
-                ImGui::SameLine();
-                ImGui::TextUnformatted("Legend");
-                ImGui::SameLine();
-                drawLegendLocationCombo("##HistoryLegend", m_history_legend_location);
-
-                ImGui::SameLine();
-                if (ImGui::Button("Clear history")) {
-                    m_history.clear();
-                    m_plot_history.clear();
-                    m_history_index = 0;
-                    m_plot_history_index = 0;
-                    m_have_history_signature = false;
-                }
-
-                ImGui::Separator();
-                drawPlotHistory();
-            }
-            ImGui::End();
-        }
-    }
-
-    struct HistorySample {
-        unsigned index;
-        double total;
-        std::map<std::string,double> timers;
-    };
-
-    void collectHistory(const TimeStat & stat,
-                        std::map<std::string,double> & timers) const {
-        if (stat.level >= 0)
-            timers[stat.label] += stat.m_ell_total;
-
-        for (const auto & child : stat.m_childs)
-            collectHistory(*child, timers);
-    }
-
-    void captureHistory(const TimeStat & stat, double total) {
-        HistorySample sample;
-        sample.index = m_history_index++;
-        sample.total = total;
-        collectHistory(stat, sample.timers);
-        m_history.push_back(std::move(sample));
-
-        const unsigned capacity = std::max(1u, d_history_capacity.getValue());
-        while (m_history.size() > capacity)
-            m_history.pop_front();
-    }
-
-    void drawHistory() {
-        const std::string & selected = d_selected_timer.getValue();
-        if (selected.empty()) {
-            ImGui::TextUnformatted("Select a timer row to display its history.");
-            return;
-        }
-
-        std::vector<double> x;
-        std::vector<double> y;
-        x.reserve(m_history.size());
-        y.reserve(m_history.size());
-
-        for (const auto & sample : m_history) {
-            auto found = sample.timers.find(selected);
-            if (found == sample.timers.end())
-                continue;
-
-            x.push_back(sample.index);
-            y.push_back(found->second);
-        }
-
-        const std::string title = "History: " + selected;
-        if (ImPlot::BeginPlot(
-                title.c_str(),
-                ImVec2(-1, std::max(240.0f, ImGui::GetContentRegionAvail().y)))) {
-            ImPlot::SetupAxes(
-                "Capture",
-                "Total time (ms)",
-                ImPlotAxisFlags_AutoFit,
-                ImPlotAxisFlags_AutoFit);
-
-            if (!x.empty())
-                ImPlot::PlotLine(selected.c_str(), x.data(), y.data(), int(x.size()));
-
-            ImPlot::EndPlot();
-        }
-    }
-
-    void exportMarkdown(const TimeStat & stat,
-                        double total,
-                        double measured) {
-        std::ofstream output(d_export_file.getValue());
-        if (!output) {
-            m_export_status = "Export failed";
-            return;
-        }
-
-        std::map<std::string,double> current;
-        collectHistory(stat,current);
-
-        output << "# ASSIST profiler statistics\n\n";
-        output << "Total period: " << total << " ms  \n"
-               << "Measured top-level work: " << measured << " ms  \n"
-               << "Idle: " << (total - measured) << " ms\n\n";
-
-        output << "## Current capture\n\n"
-               << "| Timer | Total (ms) | Percent |\n"
-               << "|---|---:|---:|\n";
-
-        for (const auto & timer : current) {
-            output << "| " << timer.first
-                   << " | " << timer.second
-                   << " | " << (total > 0.0 ? 100.0 * timer.second / total : 0.0)
-                   << " |\n";
-        }
-
-        output << "\n## History\n\n"
-               << "| Capture | Period (ms) | Timer | Time (ms) |\n"
-               << "|---:|---:|---|---:|\n";
-
-        for (const auto & sample : m_history) {
-            for (const auto & timer : sample.timers) {
-                output << "| " << sample.index
-                       << " | " << sample.total
-                       << " | " << timer.first
-                       << " | " << timer.second
-                       << " |\n";
-            }
-        }
-
-        m_export_status = "Exported: " + d_export_file.getValue();
-    }
-
-    bool m_autofit;
-    bool m_timeline;
-    bool m_show_prev;
-    bool m_draw_graph;
-    bool m_draw_filter;
-    bool m_show_timeline_window;
-    bool m_show_timing_window;
-    bool m_show_history_window;
-    int m_graph_level;
-    int m_timing_legend_location;
-    int m_history_legend_location;
-    // bool m_exportData;
-    int m_min_level,m_max_level;
-    // char * m_exportFileOption;
-    std::chrono::high_resolution_clock::time_point m_last_draw;
-
-
-    std::set<std::string> m_keys_filter;
+private:
     std::thread::id m_selected_id;
-    assist::core::helper::AdvancedTimer::Time_t m_end_prof;
-    std::map<std::string,std::vector<double>> m_dataToExport;
-    std::map<std::string,std::vector<unsigned>> m_timeStepsToExport;
-    std::deque<HistorySample> m_history;
-    unsigned m_history_index=0;
 
-    std::map<std::string,bool> m_selection_overrides;
-    std::map<std::string,bool> m_branch_expanded;
+    CaptureConfig m_editor;
+    bool m_editor_valid = false;
+    bool m_editor_dirty = false;
+
+    bool m_hierarchy_view = true;
+    HotspotMetric m_hotspot_metric = HotspotMetric::SelfTotal;
+
+    bool m_capture_advanced = false; // retained for scene/source compatibility
+
+    bool m_show_filters = false;
+    bool m_show_advanced = false;
+
+    std::string m_distribution_root_path;
+    std::string m_frame_root_path;
+    std::string m_frame_parent_path;
+    std::string m_timeline_root_path;
+
+    int m_inspect_call = 1;
+    bool m_breakdown_per_call = true;
+
+    std::map<std::string, bool> m_branch_expanded;
+    std::map<std::string, bool> m_visibility_overrides;
     std::string m_selected_row_path;
 
-    std::deque<PlotHistorySample> m_plot_history;
-    unsigned m_plot_history_index=0;
-    std::uint64_t m_last_history_signature;
-    bool m_have_history_signature;
+    SnapshotPtr m_baseline;
+    std::string m_action_status;
 
-    std::string m_export_status;
+    char m_timer_filter[256];
+    char m_value_filter[256];
+    char m_filter_window_text[256] = {};
 
+    std::size_t m_timeline_draw_limit = 50000;
 };
 
-
-}
+} // namespace assist::visual
