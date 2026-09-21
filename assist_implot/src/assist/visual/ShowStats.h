@@ -811,6 +811,133 @@ private:
         return calls;
     }
 
+    struct FramePlotCache {
+        const Snapshot * snapshot = nullptr;
+        std::uint64_t capture_index = 0;
+        std::string root_path;
+        std::vector<const TimelineRecord *> frames;
+        std::vector<double> x;
+        std::vector<double> zeros;
+        std::vector<std::uint64_t> zero_calls;
+        std::unordered_map<std::uint64_t, const TimelineRecord *> by_id;
+        std::unordered_map<std::uint64_t, int> event_to_frame;
+        std::unordered_map<std::string, std::vector<double>> durations;
+        std::unordered_map<std::string, std::vector<std::uint64_t>> calls;
+
+        void clear() {
+            snapshot = nullptr;
+            capture_index = 0;
+            root_path.clear();
+            frames.clear();
+            x.clear();
+            zeros.clear();
+            zero_calls.clear();
+            by_id.clear();
+            event_to_frame.clear();
+            durations.clear();
+            calls.clear();
+        }
+    };
+
+    void ensureFramePlotCache(const Snapshot & snapshot, const std::string & root_path) {
+        if (m_frame_cache.snapshot == &snapshot &&
+            m_frame_cache.capture_index == snapshot.capture.index &&
+            m_frame_cache.root_path == root_path)
+            return;
+
+        m_frame_cache.clear();
+        m_frame_cache.snapshot = &snapshot;
+        m_frame_cache.capture_index = snapshot.capture.index;
+        m_frame_cache.root_path = root_path;
+
+        const std::size_t event_count = snapshot.timeline.size();
+        m_frame_cache.by_id.reserve(event_count * 2 + 1);
+        m_frame_cache.event_to_frame.reserve(event_count * 2 + 1);
+
+        for (const auto & event : snapshot.timeline)
+            m_frame_cache.by_id.emplace(event.event_id, &event);
+
+        for (const auto & event : snapshot.timeline) {
+            if (event.path == root_path)
+                m_frame_cache.frames.push_back(&event);
+        }
+        std::sort(m_frame_cache.frames.begin(), m_frame_cache.frames.end(),
+                  [](const TimelineRecord * a, const TimelineRecord * b) {
+                      if (a->start_ms != b->start_ms) return a->start_ms < b->start_ms;
+                      return a->event_id < b->event_id;
+                  });
+
+        const std::size_t frame_count = m_frame_cache.frames.size();
+        m_frame_cache.x.resize(frame_count);
+        m_frame_cache.zeros.assign(frame_count, 0.0);
+        m_frame_cache.zero_calls.assign(frame_count, 0);
+        for (std::size_t i = 0; i < frame_count; ++i) {
+            m_frame_cache.x[i] = static_cast<double>(i + 1);
+            m_frame_cache.event_to_frame[m_frame_cache.frames[i]->event_id] = static_cast<int>(i);
+        }
+
+        // Resolve each event to the selected frame-root ancestor exactly once.
+        // The previous implementation rescanned the complete timeline for every
+        // timer x every frame x every ImGui redraw. This memoized ancestry walk is
+        // effectively O(number of retained events * tree depth) per new snapshot.
+        auto resolve_frame = [this](const TimelineRecord & start_event) -> int {
+            auto known = m_frame_cache.event_to_frame.find(start_event.event_id);
+            if (known != m_frame_cache.event_to_frame.end())
+                return known->second;
+
+            std::vector<std::uint64_t> chain;
+            chain.reserve(16);
+            const TimelineRecord * current = &start_event;
+            int frame_index = -1;
+            std::size_t guard = 0;
+
+            while (current && guard++ <= m_frame_cache.by_id.size()) {
+                auto cached = m_frame_cache.event_to_frame.find(current->event_id);
+                if (cached != m_frame_cache.event_to_frame.end()) {
+                    frame_index = cached->second;
+                    break;
+                }
+
+                chain.push_back(current->event_id);
+                if (current->parent_event_id == 0)
+                    break;
+
+                auto parent = m_frame_cache.by_id.find(current->parent_event_id);
+                current = parent == m_frame_cache.by_id.end() ? nullptr : parent->second;
+            }
+
+            for (std::uint64_t id : chain)
+                m_frame_cache.event_to_frame[id] = frame_index;
+            return frame_index;
+        };
+
+        for (const auto & event : snapshot.timeline) {
+            const int frame_index = resolve_frame(event);
+            if (frame_index < 0 || static_cast<std::size_t>(frame_index) >= frame_count)
+                continue;
+
+            auto & duration_series = m_frame_cache.durations[event.path];
+            if (duration_series.empty())
+                duration_series.assign(frame_count, 0.0);
+            duration_series[static_cast<std::size_t>(frame_index)] += eventDuration(event);
+
+            auto & call_series = m_frame_cache.calls[event.path];
+            if (call_series.empty())
+                call_series.assign(frame_count, 0);
+            ++call_series[static_cast<std::size_t>(frame_index)];
+        }
+    }
+
+    const std::vector<double> & frameDurationsCached(const std::string & path) const {
+        auto found = m_frame_cache.durations.find(path);
+        return found == m_frame_cache.durations.end() ? m_frame_cache.zeros : found->second;
+    }
+
+    const std::vector<std::uint64_t> & frameCallsCached(const std::string & path) const {
+        auto found = m_frame_cache.calls.find(path);
+        return found == m_frame_cache.calls.end() ? m_frame_cache.zero_calls : found->second;
+    }
+
     void drawFramesTab(const Snapshot & snapshot) {
         if (snapshot.timeline.empty()) {
             ImGui::TextDisabled("No per-call data. Enable 'Keep per-call timeline' in Advanced capture settings.");
@@ -827,7 +954,8 @@ private:
             m_inspect_call = 1;
         }
 
-        const auto frames = concreteCalls(snapshot, m_frame_root_path);
+        ensureFramePlotCache(snapshot, m_frame_root_path);
+        const auto & frames = m_frame_cache.frames;
         if (frames.empty()) {
             ImGui::TextDisabled("No retained calls of %s in this capture.", m_frame_root_path.c_str());
             return;
@@ -900,14 +1028,7 @@ private:
             ImPlot::SetupLegend(ImPlotLocation_NorthEast, ImPlotLegendFlags_None);
 
             for (const TimerStats * timer : curves) {
-                std::vector<double> x;
-                std::vector<double> y;
-                x.reserve(frames.size());
-                y.reserve(frames.size());
-                for (std::size_t i = 0; i < frames.size(); ++i) {
-                    x.push_back(static_cast<double>(i + 1));
-                    y.push_back(timerDurationInsideFrame(snapshot, *frames[i], timer->path));
-                }
+                const auto & y = frameDurationsCached(timer->path);
 
                 std::string label;
                 if (timer->path == parent->path)
@@ -915,7 +1036,8 @@ private:
                 else
                     label = std::string("  ") + timer->label;
                 label += "###frame_curve_" + timer->path;
-                ImPlot::PlotLine(label.c_str(), x.data(), y.data(), static_cast<int>(x.size()));
+                ImPlot::PlotLine(label.c_str(), m_frame_cache.x.data(), y.data(),
+                                 static_cast<int>(m_frame_cache.x.size()));
             }
             ImPlot::EndPlot();
         }
@@ -944,10 +1066,12 @@ private:
             for (const TimerStats * timer : curves) {
                 Timer::RunningMoments durations;
                 std::uint64_t calls_inside_frames = 0;
-                for (const TimelineRecord * frame : frames) {
-                    durations.add(timerDurationInsideFrame(snapshot, *frame, timer->path));
-                    calls_inside_frames += timerCallsInsideFrame(snapshot, *frame, timer->path);
-                }
+                const auto & duration_series = frameDurationsCached(timer->path);
+                const auto & call_series = frameCallsCached(timer->path);
+                for (double duration : duration_series)
+                    durations.add(duration);
+                for (std::uint64_t calls : call_series)
+                    calls_inside_frames += calls;
 
                 ImGui::TableNextRow();
                 ImGui::PushID(timer->path.c_str());
@@ -1704,14 +1828,14 @@ private:
     }
 
     void ensureTriggerTimerSelection(const Snapshot * snapshot) {
-        if (!snapshot || snapshot->timers.empty()) {
-            if (m_editor.trigger_timer.empty())
-                m_editor.trigger_timer = "Sofa";
+        // A manually entered selector is intentional even if that timer has not
+        // been observed yet. This is important for slow/conditional components:
+        // users must be able to request "100 calls of Sofa" before Sofa starts.
+        if (!m_editor.trigger_timer.empty())
             return;
-        }
 
-        if (const TimerStats * current = findTimerBySelector(*snapshot, m_editor.trigger_timer)) {
-            m_editor.trigger_timer = current->path;
+        if (!snapshot || snapshot->timers.empty()) {
+            m_editor.trigger_timer = "Sofa";
             return;
         }
 
@@ -1736,38 +1860,56 @@ private:
                                           const Snapshot * snapshot,
                                           std::string & path,
                                           float width) {
-        ImGui::SetNextItemWidth(width);
-
-        if (!snapshot || snapshot->timers.empty()) {
-            const char * preview = path.empty() ? "<waiting for timers>" : path.c_str();
-            if (ImGui::BeginCombo(label, preview)) {
-                if (!path.empty()) {
-                    ImGui::Selectable(path.c_str(), true);
-                    ImGui::SetItemDefaultFocus();
-                }
-                ImGui::EndCombo();
-            }
-            return false;
-        }
-
-        const TimerStats * selected = findTimerBySelector(*snapshot, path);
-        const char * preview = selected ? selected->path.c_str() : "<timer>";
-
+        // Editable combo: free text is always accepted, while the popup is only
+        // a convenience list populated from timers that have already been seen.
+        // Never replace a non-empty typed value merely because it is not yet in
+        // the latest snapshot.
         bool changed = false;
-        if (ImGui::BeginCombo(label, preview)) {
-            for (const auto & timer : snapshot->timers) {
-                const bool is_selected = selected && timer.path == selected->path;
-                const std::string entry =
-                    timer.path + "  [" + std::to_string(timer.calls) + " calls]##observed_" + timer.path;
-                if (ImGui::Selectable(entry.c_str(), is_selected)) {
-                    path = timer.path;
-                    changed = true;
-                }
-                if (is_selected)
-                    ImGui::SetItemDefaultFocus();
+        ImGui::PushID(label);
+
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(label);
+        ImGui::SameLine();
+
+        char buffer[512];
+        std::snprintf(buffer, sizeof(buffer), "%s", path.c_str());
+        ImGui::SetNextItemWidth(std::max(80.0f, width - 32.0f));
+        const bool text_edited = ImGui::InputText("##timer_edit", buffer, sizeof(buffer));
+        if (text_edited)
+            path = buffer;
+        // Do not restart a capture on every keystroke. Commit the edited timer
+        // when the field loses focus (or when the user confirms the edit).
+        if (ImGui::IsItemDeactivatedAfterEdit())
+            changed = true;
+
+        ImGui::SameLine();
+        if (ImGui::SmallButton("v##observed_timer_picker"))
+            ImGui::OpenPopup("##observed_timer_popup");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Choose an observed timer. The text field remains editable for timers not running yet.");
+
+        if (ImGui::BeginPopup("##observed_timer_popup")) {
+            if (!snapshot || snapshot->timers.empty()) {
+                ImGui::TextDisabled("No timer observed yet. Type a timer label/path manually.");
             }
-            ImGui::EndCombo();
+            else {
+                for (const auto & timer : snapshot->timers) {
+                    const bool is_selected = timer.path == path || timer.label == path;
+                    const std::string entry =
+                        timer.path + "  [" + std::to_string(timer.calls) + " calls]##observed_" + timer.path;
+                    if (ImGui::Selectable(entry.c_str(), is_selected)) {
+                        path = timer.path;
+                        changed = true;
+                        ImGui::CloseCurrentPopup();
+                    }
+                    if (is_selected)
+                        ImGui::SetItemDefaultFocus();
+                }
+            }
+            ImGui::EndPopup();
         }
+
+        ImGui::PopID();
         return changed;
     }
 
@@ -1938,6 +2080,8 @@ private:
     char m_timer_filter[256];
     char m_value_filter[256];
     char m_filter_window_text[256] = {};
+
+    FramePlotCache m_frame_cache;
 
     std::size_t m_timeline_draw_limit = 50000;
 };
