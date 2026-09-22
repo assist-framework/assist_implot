@@ -2,7 +2,6 @@ cmake_minimum_required(VERSION 3.5)
 project(implot)
 
 set(CMAKE_CXX_STANDARD 17)
-add_compile_options(-Wall -Wextra -Wpedantic)
 add_compile_definitions( IMGUI_DEFINE_MATH_OPERATORS )
 add_definitions(-w)
 
