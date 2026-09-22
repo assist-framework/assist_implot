@@ -28,6 +28,25 @@
                     },
                     "namespace": "assist::visual"
                 },
+                "FramePlotCache": {
+                    "internal-class": "ShowStats",
+                    "members": {
+                        "by_id": "std::unordered_map<std::uint64_t, const TimelineRecord *>",
+                        "calls": "std::unordered_map<std::string, std::vector<std::uint64_t>>",
+                        "capture_index": "std::uint64_t",
+                        "durations": "std::unordered_map<std::string, std::vector<double>>",
+                        "event_to_frame": "std::unordered_map<std::uint64_t, int>",
+                        "frames": "std::vector<const TimelineRecord *>",
+                        "root_path": "std::string",
+                        "x": "std::vector<double>",
+                        "zero_calls": "std::vector<std::uint64_t>",
+                        "zeros": "std::vector<double>"
+                    },
+                    "methods": [
+                        "void clear()"
+                    ],
+                    "namespace": "assist::visual"
+                },
                 "ShowStats": {
                     "bases": [
                         "BaseCustomGUI"
@@ -59,6 +78,9 @@
                     ],
                     "members": {
                         "abs_self_delta": "double",
+                        "by_id": "std::unordered_map<std::uint64_t, const TimelineRecord *>",
+                        "calls": "std::unordered_map<std::string, std::vector<std::uint64_t>>",
+                        "capture_index": "std::uint64_t",
                         "d_autofit": "Params<bool>",
                         "d_draw_graph": "Params<bool>",
                         "d_ellapsed": "Params<double>",
@@ -77,6 +99,9 @@
                         "d_trigger_timer": "Params<std::string>",
                         "d_update": "Params<bool>",
                         "d_window_calls": "Params<bool>",
+                        "durations": "std::unordered_map<std::string, std::vector<double>>",
+                        "event_to_frame": "std::unordered_map<std::uint64_t, int>",
+                        "frames": "std::vector<const TimelineRecord *>",
                         "m_action_status": "std::string",
                         "m_baseline": "SnapshotPtr",
                         "m_branch_expanded": "std::map<std::string, bool>",
@@ -86,6 +111,7 @@
                         "m_editor": "CaptureConfig",
                         "m_editor_dirty": "bool",
                         "m_editor_valid": "bool",
+                        "m_frame_cache": "FramePlotCache",
                         "m_frame_parent_path": "std::string",
                         "m_frame_root_path": "std::string",
                         "m_hierarchy_view": "bool",
@@ -98,7 +124,11 @@
                         "m_timeline_draw_limit": "std::size_t",
                         "m_timeline_root_path": "std::string",
                         "m_visibility_overrides": "std::map<std::string, bool>",
-                        "path": "std::string"
+                        "path": "std::string",
+                        "root_path": "std::string",
+                        "x": "std::vector<double>",
+                        "zero_calls": "std::vector<std::uint64_t>",
+                        "zeros": "std::vector<double>"
                     },
                     "methods": [
                         "ShowStats()",
@@ -132,6 +162,10 @@
                         "void drawCallSelector(std::size_t count)",
                         "double timerDurationInsideFrame(const Snapshot & snapshot,\n                                           const TimelineRecord & frame,\n                                           const std::string & path)",
                         "std::uint64_t timerCallsInsideFrame(const Snapshot & snapshot,\n                                               const TimelineRecord & frame,\n                                               const std::string & path)",
+                        "void clear()",
+                        "void ensureFramePlotCache(const Snapshot & snapshot, const std::string & root_path)",
+                        "std::vector<double> & frameDurationsCached(const std::string & path) const",
+                        "std::vector<std::uint64_t> & frameCallsCached(const std::string & path) const",
                         "void drawFramesTab(const Snapshot & snapshot)",
                         "void drawTimelineTab(const Snapshot & snapshot)",
                         "void drawConcreteBreakdownRow(const Snapshot & snapshot,\n                                  const TimelineRecord & event,\n                                  const TimelineRecord & root)",
@@ -170,7 +204,7 @@
                     "namespace": "assist::visual"
                 }
             },
-            "file_hash": "9552af4696076421",
+            "file_hash": "8b22aa8a34e9fc60",
             "include_path": "assist/visual/ShowStats.h"
         },
         "src/assist/visual/VectorGraphWidget.cpp": {
