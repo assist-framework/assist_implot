@@ -26,5 +26,9 @@ target_link_libraries(${PROJECT_NAME}
                       implot
 )
 
-assist_create_autoload(${PROJECT_NAME} assist_imgui)
+assist_create_plugin(${PROJECT_NAME}
+    persistence [[silent]]
+    auto-load [[
+assist_imgui
+]])
             
