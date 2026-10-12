@@ -2053,11 +2053,7 @@ private:
     CaptureConfig m_editor;
     bool m_editor_valid = false;
     bool m_editor_dirty = false;
-
-    bool m_hierarchy_view = true;
     HotspotMetric m_hotspot_metric = HotspotMetric::SelfTotal;
-
-    bool m_capture_advanced = false; // retained for scene/source compatibility
 
     bool m_show_filters = false;
     bool m_show_advanced = false;
