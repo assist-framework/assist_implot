@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <cstdint>
 #include <limits>
 #include <map>
 #include <memory>
@@ -55,6 +56,7 @@ public:
     Params<bool> d_show_previous;
     Params<int> d_min_level;
     Params<int> d_max_level;
+    Params<int> d_timeline_level;
     Params<std::string> d_selected_timer;
     Params<std::string> d_export_file;
 
@@ -77,6 +79,7 @@ public:
         , d_show_previous(_init(false, "show_previous", "Legacy previous-capture setting"))
         , d_min_level(_init(0, "min_level", "Minimum timer nesting level displayed"))
         , d_max_level(_init(12, "max_level", "Maximum timer nesting level displayed"))
+        , d_timeline_level(_init(0, "timeline_level", "Nesting level shown in the timeline relative to selected call"))
         , d_selected_timer(_init(std::string(), "selected_timer", "Selected timer path"))
         , d_export_file(_init(std::string("assist_stats.md"), "export_file", "Markdown profiler lab notebook"))
         , d_scope_subtree(_init(false, "scope_subtree", "Measure only one timer subtree"))
@@ -1111,6 +1114,18 @@ private:
         ImGui::TextDisabled("Parent path: %s", parent->path.c_str());
     }
 
+    // A timer path must always have the same color, including across captures
+    // and when the user changes the inspected nesting level.
+    static ImU32 timelineTaskColor(const std::string & path) {
+        std::uint32_t hash = 2166136261u;
+        for (unsigned char c : path) {
+            hash ^= c;
+            hash *= 16777619u;
+        }
+        const float hue = static_cast<float>(hash % 360u) / 360.0f;
+        return ImColor::HSV(hue, 0.60f, 0.90f);
+    }
+
     void drawTimelineTab(const Snapshot & snapshot) {
         if (snapshot.timeline.empty()) {
             ImGui::TextDisabled("No timeline data. Enable 'Keep per-call timeline' in Advanced capture settings.");
@@ -1132,14 +1147,22 @@ private:
         const TimelineRecord & root = *calls[static_cast<std::size_t>(m_inspect_call - 1)];
         const double root_duration = eventDuration(root);
 
-        ImGui::TextDisabled("This view shows ONE call. x=0 is exactly the beginning of the selected call; y is nesting depth.");
         ImGui::Text("%s | call %d/%zu | %.4f ms | capture t=[%.3f, %.3f] ms",
                     root.path.c_str(), m_inspect_call, calls.size(), root_duration,
                     root.start_ms, root.end_ms);
 
+        // The selected level is relative to the chosen call. Inspect all
+        // recorded levels before applying visibility filters so the selector
+        // retains intermediate, possibly empty, levels (e.g. levels 0..5).
         std::vector<const TimelineRecord *> events;
+        unsigned max_relative_level = 0;
         for (const auto & event : snapshot.timeline) {
-            if (eventInside(snapshot, event, root.event_id) && isPathVisible(event.path))
+            if (!eventInside(snapshot, event, root.event_id) || event.level < root.level)
+                continue;
+            max_relative_level = std::max(max_relative_level, event.level - root.level);
+            // Level zero is the selected call itself and must remain visible,
+            // even when the generic timer-path filter hides this root path.
+            if (event.event_id == root.event_id || isPathVisible(event.path))
                 events.push_back(&event);
         }
         std::sort(events.begin(), events.end(), [](const TimelineRecord * a, const TimelineRecord * b) {
@@ -1148,61 +1171,134 @@ private:
             return a->end_ms > b->end_ms;
         });
 
-        const ImVec2 size(-1.0f, 360.0f);
-        if (ImPlot::BeginPlot("Selected call timeline", size, ImPlotFlags_NoLegend)) {
-            ImPlot::SetupAxes("Time from call start (ms)", "Depth",
-                              ImPlotAxisFlags_None,
-                              ImPlotAxisFlags_AutoFit | ImPlotAxisFlags_NoGridLines);
-            // Force the semantic zero of a call to be the graphical zero too.
-            ImPlot::SetupAxisLimits(ImAxis_X1, 0.0, std::max(1e-9, root_duration), ImGuiCond_Always);
+        const int max_level = static_cast<int>(std::min<unsigned>(
+            max_relative_level, static_cast<unsigned>(std::numeric_limits<int>::max())));
+        int level = std::max(0, std::min(d_timeline_level.getValue(), max_level));
+        if (level != d_timeline_level.getValue())
+            d_timeline_level.setValue(level);
+        ImGui::SetNextItemWidth(220.0f);
+        if (ImGui::SliderInt("Nesting level", &level, 0, max_level))
+            d_timeline_level.setValue(level);
+        ImGui::SameLine();
+        ImGui::TextDisabled("(relative to the selected call; gaps are idle time)");
 
+        std::vector<const TimelineRecord *> level_events;
+        level_events.reserve(events.size());
+        for (const TimelineRecord * event : events) {
+            if (event->level - root.level == static_cast<unsigned>(level))
+                level_events.push_back(event);
+        }
+
+        // Measure the union, not the sum, in case distinct events at the same
+        // recorded level overlap. Empty intervals are intentionally left blank.
+        double active_ms = 0.0;
+        double covered_until = 0.0;
+        for (const TimelineRecord * event : level_events) {
+            const double from = std::max(0.0, event->start_ms - root.start_ms);
+            const double until = std::min(root_duration, event->end_ms - root.start_ms);
+            if (until > std::max(from, covered_until))
+                active_ms += until - std::max(from, covered_until);
+            covered_until = std::max(covered_until, until);
+        }
+        ImGui::Text("Level %d: %zu calls | %.4f ms active (%.1f%% of selected call)",
+                    level, level_events.size(), active_ms,
+                    root_duration > 0.0 ? 100.0 * active_ms / root_duration : 0.0);
+
+        // Give every selected call its own initial axis range while preserving
+        // ImPlot's interactive horizontal zoom and pan within that call.
+        const std::string plot_id = "Task activity###timeline_" +
+                                    std::to_string(snapshot.capture.index) + "_" +
+                                    std::to_string(root.event_id) + "_" + root.path;
+        if (ImPlot::BeginPlot(plot_id.c_str(), ImVec2(-1.0f, 170.0f),
+                              ImPlotFlags_NoLegend)) {
+            ImPlot::SetupAxes("Time from call start (ms)", nullptr,
+                              ImPlotAxisFlags_None, ImPlotAxisFlags_NoDecorations);
+            ImPlot::SetupAxisLimits(ImAxis_X1, 0.0, std::max(1e-9, root_duration),
+                                    ImPlotCond_Once);
+            ImPlot::SetupAxisLimits(ImAxis_Y1, 0.0, 1.0, ImPlotCond_Always);
+
+            ImDrawList * draw_list = ImPlot::GetPlotDrawList();
+            const ImVec2 mouse = ImGui::GetIO().MousePos;
+            const bool plot_hovered = ImPlot::IsPlotHovered();
+            const TimelineRecord * hovered_event = nullptr;
             std::size_t drawn = 0;
-            for (const TimelineRecord * event : events) {
+            ImPlot::PushPlotClipRect();
+            for (const TimelineRecord * event : level_events) {
                 if (drawn >= m_timeline_draw_limit)
                     break;
-                const double relative_level = event->level >= root.level
-                                                  ? static_cast<double>(event->level - root.level)
-                                                  : 0.0;
-                double xs[2] = { event->start_ms - root.start_ms,
-                                 event->end_ms - root.start_ms };
-                double low[2] = { relative_level, relative_level };
-                double high[2] = { relative_level + 0.82, relative_level + 0.82 };
-                const std::string id = event->label + "###call_timeline_" +
-                                       std::to_string(event->event_id);
-                ImPlot::PlotShaded(id.c_str(), xs, low, high, 2);
+                const double start_ms = std::max(0.0, event->start_ms - root.start_ms);
+                const double end_ms = std::min(root_duration, event->end_ms - root.start_ms);
+                if (end_ms <= start_ms)
+                    continue;
+
+                const ImVec2 start = ImPlot::PlotToPixels(start_ms, 0.18);
+                const ImVec2 end = ImPlot::PlotToPixels(end_ms, 0.82);
+                const ImVec2 top_left(std::min(start.x, end.x),
+                                      std::min(start.y, end.y));
+                const ImVec2 bottom_right(std::max(start.x + 1.0f, end.x),
+                                          std::max(start.y, end.y));
+                draw_list->AddRectFilled(top_left, bottom_right,
+                                         timelineTaskColor(event->path), 2.0f);
+
+                if (plot_hovered && mouse.x >= top_left.x && mouse.x <= bottom_right.x &&
+                    mouse.y >= top_left.y && mouse.y <= bottom_right.y) {
+                    hovered_event = event;
+                    draw_list->AddRect(top_left, bottom_right,
+                                       ImGui::GetColorU32(ImGuiCol_Text), 2.0f);
+                }
                 ++drawn;
+            }
+            ImPlot::PopPlotClipRect();
+
+            if (hovered_event) {
+                ImGui::BeginTooltip();
+                ImGui::TextUnformatted(hovered_event->label.c_str());
+                ImGui::TextDisabled("%s", hovered_event->path.c_str());
+                ImGui::Separator();
+                ImGui::Text("Start: %.4f ms", hovered_event->start_ms - root.start_ms);
+                ImGui::Text("Duration: %.4f ms", eventDuration(*hovered_event));
+                ImGui::Text("Self: %.4f ms", hovered_event->self_ms);
+                ImGui::EndTooltip();
             }
             ImPlot::EndPlot();
         }
 
-        ImGui::TextDisabled("The table below is the readable form of the same timeline.");
-        if (ImGui::BeginTable("TimelineEvents", 6,
+        if (level_events.empty())
+            ImGui::TextDisabled("No active task at this level in the selected call.");
+        else if (level_events.size() > m_timeline_draw_limit)
+            ImGui::TextDisabled("Displaying at most %zu intervals; table includes all calls.",
+                                m_timeline_draw_limit);
+        ImGui::TextDisabled("Colors identify task paths. Empty time spans are idle at this level; hover a bar to identify its task.");
+
+        // Keep the readable table aligned with the selected level. The time
+        // order matches the plot, rather than silently mixing all depths.
+        if (ImGui::BeginTable("TimelineEvents", 5,
                               ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
                                   ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable,
                               ImVec2(0.0f, 300.0f))) {
-            ImGui::TableSetupColumn("Timer", ImGuiTableColumnFlags_WidthStretch, 2.6f);
+            ImGui::TableSetupColumn("Task", ImGuiTableColumnFlags_WidthStretch, 2.6f);
             ImGui::TableSetupColumn("Start ms");
             ImGui::TableSetupColumn("Duration ms");
             ImGui::TableSetupColumn("Self ms");
-            ImGui::TableSetupColumn("% parent");
-            ImGui::TableSetupColumn("Depth");
+            ImGui::TableSetupColumn("% call");
             ImGui::TableHeadersRow();
-            for (const TimelineRecord * event : events) {
-                const TimelineRecord * parent = findEvent(snapshot, event->parent_event_id);
-                const double parent_duration = parent ? eventDuration(*parent) : root_duration;
-                const double pct = parent_duration > 0.0
-                                       ? 100.0 * eventDuration(*event) / parent_duration
-                                       : 0.0;
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::Indent(static_cast<float>(event->level - root.level) * 12.0f);
-                ImGui::TextUnformatted(event->label.c_str());
-                ImGui::Unindent(static_cast<float>(event->level - root.level) * 12.0f);
-                ImGui::TableSetColumnIndex(1); ImGui::Text("%.4f", event->start_ms - root.start_ms);
-                ImGui::TableSetColumnIndex(2); ImGui::Text("%.4f", eventDuration(*event));
-                ImGui::TableSetColumnIndex(3); ImGui::Text("%.4f", event->self_ms);
-                ImGui::TableSetColumnIndex(4); ImGui::Text("%.2f", event->event_id == root.event_id ? 100.0 : pct);
-                ImGui::TableSetColumnIndex(5); ImGui::Text("%u", event->level - root.level);
+            ImGuiListClipper clipper;
+            clipper.Begin(static_cast<int>(level_events.size()));
+            while (clipper.Step()) {
+                for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+                    const TimelineRecord & event = *level_events[static_cast<std::size_t>(i)];
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(event.label.c_str());
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("%s", event.path.c_str());
+                    ImGui::TableSetColumnIndex(1); ImGui::Text("%.4f", event.start_ms - root.start_ms);
+                    ImGui::TableSetColumnIndex(2); ImGui::Text("%.4f", eventDuration(event));
+                    ImGui::TableSetColumnIndex(3); ImGui::Text("%.4f", event.self_ms);
+                    ImGui::TableSetColumnIndex(4);
+                    ImGui::Text("%.2f", root_duration > 0.0
+                                             ? 100.0 * eventDuration(event) / root_duration
+                                             : 0.0);
+                }
             }
             ImGui::EndTable();
         }
