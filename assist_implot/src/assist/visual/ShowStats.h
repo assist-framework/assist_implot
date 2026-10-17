@@ -21,6 +21,7 @@
 #include <assist/core/model/Base.h>
 #include <assist/visual/custom_gui/BaseCustomGUI.h>
 #include <assist/visual/widget/WidgetFactory.h>
+#include <assist/visual/ProfilerRunInspector.h>
 #include <implot.h>
 
 namespace assist::visual {
@@ -49,6 +50,7 @@ public:
     Params<std::set<std::string>> d_filer;
     Params<double> d_ellapsed;
     Params<unsigned> d_history_capacity;
+    Params<unsigned> d_compare_capacity;
     Params<bool> d_autofit;
     Params<bool> d_timeline;
     Params<bool> d_draw_graph;
@@ -72,6 +74,7 @@ public:
         : d_filer(_init("filer", "Legacy display filter"))
         , d_ellapsed(_init(1000.0, "ellapsed", "Duration capture window in milliseconds"))
         , d_history_capacity(_init(120u, "history_size", "Completed profiler captures retained"))
+        , d_compare_capacity(_init(10u, "compare_history", "Number of recent profiler captures kept for inspection"))
         , d_autofit(_init(true, "autofit", "Automatically fit profiler plots"))
         , d_timeline(_init(true, "timeline", "Retain raw timeline events"))
         , d_draw_graph(_init(true, "show_graphs", "Legacy graph display setting"))
@@ -102,16 +105,21 @@ public:
         if (threads.empty()) {
             ImGui::Separator();
             ImGui::TextDisabled("No instrumented thread has called AdvancedTimer yet.");
+            drawIndependentInspector();
             return;
         }
 
         ensureSelectedThread(threads);
-        if (!drawThreadSelector(threads))
+        if (!drawThreadSelector(threads)) {
+            drawIndependentInspector();
             return;
+        }
 
         const Timer::ThreadInfo * info = findThreadInfo(threads, m_selected_id);
-        if (!info)
+        if (!info) {
+            drawIndependentInspector();
             return;
+        }
 
         if (!m_editor_valid)
             loadEditor(info->config);
@@ -119,6 +127,7 @@ public:
         // The last completed snapshot is also used to populate timer selectors.
         // Capture controls therefore never require the user to type a timer name.
         const SnapshotPtr snapshot = Timer::getLatestSnapshot(m_selected_id);
+        archiveCompletedCaptures(m_selected_id);
 
         drawCaptureConfiguration(*info, snapshot.get());
         drawCaptureStatus(*info);
@@ -127,6 +136,7 @@ public:
             ImGui::Separator();
             ImGui::TextDisabled("Waiting for the first completed capture...");
             drawAuxiliaryWindows(nullptr);
+            drawIndependentInspector();
             return;
         }
 
@@ -144,11 +154,14 @@ public:
 
         initializeAnalysisDefaults(*snapshot);
 
+        // Preserve the complete, original ShowStats diagnostics by default.
+        // Multi-run inspection augments, never replaces, the live profiler.
         drawSummary(*snapshot);
         drawActionToolbar(*snapshot);
         drawMainTabs(*snapshot);
         handleCopyShortcut(*snapshot);
         drawAuxiliaryWindows(snapshot.get());
+        drawIndependentInspector();
     }
 
 private:
@@ -187,6 +200,42 @@ private:
 
         ImGui::SameLine();
         ImGui::TextDisabled("Capture boundaries are independent from GUI refresh.");
+        ImGui::SameLine();
+        if(ImGui::Button("Open comparison window"))m_open_inspector=true;
+    }
+
+    // All source mutation stays in ShowStats; the viewer consumes only const
+    // archived captures. Existing AdvancedTimer double buffers are untouched.
+    void drawCaptureArchiveControls() {
+        int count=static_cast<int>(std::min(d_compare_capacity.getValue(),1000u));
+        ImGui::SetNextItemWidth(85.0f);
+        if(ImGui::InputInt("Keep last periods",&count)) {
+            count=std::clamp(count,1,1000);
+            d_compare_capacity.setValue(static_cast<unsigned>(count));
+            m_saved_runs.retainNewestMatching("advanced-timer/",
+                static_cast<std::size_t>(count));
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("%zu captures; %zu total runs",
+            m_saved_runs.matchingCount("advanced-timer/"),m_saved_runs.runs().size());
+    }
+    void archiveCompletedCaptures(const std::thread::id& thread_id) {
+        // AdvancedTimer publishes immutable double-buffer snapshots into a
+        // bounded history. Draining history (not just latest) prevents skipped
+        // periods when capture cadence is faster than ImGui redraw cadence.
+        auto& latest=m_last_archived_index[thread_id];
+        for(const auto& snapshot:Timer::getSnapshotHistory(thread_id)) {
+            if(!snapshot || snapshot->capture.index<=latest)continue;
+            const auto next=toComparisonRun(*snapshot);
+            m_saved_runs.upsert(next);
+            latest=snapshot->capture.index;
+            m_saved_runs.retainNewestMatching("advanced-timer/",
+                std::max<std::size_t>(1,d_compare_capacity.getValue()));
+        }
+    }
+    void drawIndependentInspector() {
+        m_run_inspector.drawWindow("Profiler capture inspector",&m_open_inspector,
+                                   m_saved_runs,&m_action_status);
     }
 
     void ensureSelectedThread(const std::vector<Timer::ThreadInfo> & threads) {
@@ -427,6 +476,7 @@ private:
         ImGui::SameLine();
         if (ImGui::Button("Set baseline")) {
             m_baseline = std::make_shared<const Snapshot>(snapshot);
+            m_saved_runs.upsert(toComparisonRun(snapshot));
             m_action_status = "Baseline pinned to capture " +
                               std::to_string(snapshot.capture.index);
         }
@@ -478,7 +528,12 @@ private:
             ImGui::EndTabItem();
         }
 
+        // Original pinned-capture comparison plus the optional multi-run
+        // comparison are accessible without obscuring timeline/diagram/table.
         if (ImGui::BeginTabItem("Compare")) {
+            drawCaptureArchiveControls();
+            if (ImGui::Button("Open side-by-side comparison window"))
+                m_open_inspector=true;
             drawCompareTab(snapshot);
             ImGui::EndTabItem();
         }
@@ -1431,7 +1486,74 @@ private:
         }
     }
 
+    // The existing single-capture comparison below remains intact. The run
+    // model is also used by Assist Test and can ingest its CSV without a
+    // simulation thread, solver singleton or shared-memory connection.
+    static profiling::Run toComparisonRun(const Snapshot & snapshot) {
+        profiling::Run run;
+        run.id="advanced-timer/"+snapshot.capture.thread_name+"/"+
+               std::to_string(snapshot.capture.index);
+        run.label=snapshot.capture.config.run_label.empty()
+            ? ("Capture #"+std::to_string(snapshot.capture.index)+" / "+
+               snapshot.capture.thread_name)
+            : (snapshot.capture.config.run_label+" / capture #"+
+               std::to_string(snapshot.capture.index));
+        run.source="AdvancedTimer";
+        profiling::addMetric(run,"wall_ms",snapshot.capture.wall_ms,"ms");
+        profiling::addMetric(run,"scope_ms",snapshot.capture.scope_ms,"ms");
+        profiling::addMetric(run,"coverage_percent",snapshot.capture.coverage_percent,"%");
+        profiling::addMetric(run,"trigger_calls",
+            static_cast<double>(snapshot.capture.trigger_calls));
+        profiling::addMetric(run,"trigger_hz",snapshot.capture.trigger_hz,"Hz");
+        for(const auto& timer:snapshot.timers) {
+            profiling::addMetric(run,"timer/"+timer.path+"/inclusive_ms",timer.total_ms,"ms");
+            profiling::addMetric(run,"timer/"+timer.path+"/self_ms",timer.self_total_ms,"ms");
+            profiling::addMetric(run,"timer/"+timer.path+"/mean_ms",timer.mean_ms,"ms");
+            profiling::addMetric(run,"timer/"+timer.path+"/calls",
+                static_cast<double>(timer.calls));
+        }
+        for(const auto& value:snapshot.values) {
+            profiling::addMetric(run,"value/"+value.path+"/last",value.last);
+            profiling::addMetric(run,"value/"+value.path+"/mean",value.mean);
+        }
+        for(const auto& event:snapshot.timeline)
+            profiling::addSample(run,"timer/"+event.path+"/duration_ms",
+                event.start_ms,std::max(0.0,event.end_ms-event.start_ms));
+        return run;
+    }
+
+    // Import and comparison remain accessible even before a live timer has
+    // produced a first capture; this is what makes ShowStats a reusable offline
+    // analysis frontend as well as an in-simulation profiler.
+    void drawStoredRunComparison() {
+        ImGui::SetNextItemWidth(360.0f);
+        ImGui::InputText("Solver metrics CSV",m_compare_import_file,
+                         sizeof(m_compare_import_file));
+        ImGui::SameLine();
+        if(ImGui::Button("Import benchmark runs")) {
+            try {
+                const auto count=m_saved_runs.importSolverBundle(m_compare_import_file);
+                m_action_status="Imported "+std::to_string(count)+" benchmark runs";
+                m_compare_candidate=static_cast<int>(m_saved_runs.runs().size())-1;
+            } catch(const std::exception& e) {
+                m_action_status=e.what();
+            }
+        }
+        profiling::drawComparison(m_saved_runs,m_compare_baseline,
+                                  m_compare_candidate,&m_action_status);
+        if(!m_action_status.empty())ImGui::TextWrapped("%s",m_action_status.c_str());
+    }
+
     void drawCompareTab(const Snapshot & current) {
+        if(ImGui::Button("Keep current capture as run")) {
+            m_saved_runs.upsert(toComparisonRun(current));
+            m_action_status="Saved capture for multi-run comparison";
+            m_compare_candidate=static_cast<int>(m_saved_runs.runs().size())-1;
+        }
+        ImGui::Separator();
+        drawStoredRunComparison();
+        ImGui::Separator();
+        ImGui::TextDisabled("Legacy pinned-capture timer comparison:");
         if (!m_baseline) {
             ImGui::TextDisabled("Pin a capture with 'Set as baseline' to compare optimization runs.");
             return;
@@ -2167,6 +2289,13 @@ private:
     std::string m_selected_row_path;
 
     SnapshotPtr m_baseline;
+    profiling::RunCollection m_saved_runs;
+    profiling::RunInspector m_run_inspector;
+    std::map<std::thread::id,std::uint64_t> m_last_archived_index;
+    bool m_open_inspector=false;
+    int m_compare_baseline=0;
+    int m_compare_candidate=0;
+    char m_compare_import_file[1024]={};
     std::string m_action_status;
 
     char m_timer_filter[256];
