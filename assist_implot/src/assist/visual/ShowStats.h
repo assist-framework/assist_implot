@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <cstdint>
 #include <limits>
 #include <map>
@@ -21,7 +22,6 @@
 #include <assist/core/model/Base.h>
 #include <assist/visual/custom_gui/BaseCustomGUI.h>
 #include <assist/visual/widget/WidgetFactory.h>
-#include <assist/visual/ProfilerRunInspector.h>
 #include <implot.h>
 
 namespace assist::visual {
@@ -50,7 +50,6 @@ public:
     Params<std::set<std::string>> d_filer;
     Params<double> d_ellapsed;
     Params<unsigned> d_history_capacity;
-    Params<unsigned> d_compare_capacity;
     Params<bool> d_autofit;
     Params<bool> d_timeline;
     Params<bool> d_draw_graph;
@@ -74,7 +73,6 @@ public:
         : d_filer(_init("filer", "Legacy display filter"))
         , d_ellapsed(_init(1000.0, "ellapsed", "Duration capture window in milliseconds"))
         , d_history_capacity(_init(120u, "history_size", "Completed profiler captures retained"))
-        , d_compare_capacity(_init(10u, "compare_history", "Number of recent profiler captures kept for inspection"))
         , d_autofit(_init(true, "autofit", "Automatically fit profiler plots"))
         , d_timeline(_init(true, "timeline", "Retain raw timeline events"))
         , d_draw_graph(_init(true, "show_graphs", "Legacy graph display setting"))
@@ -98,6 +96,42 @@ public:
 
     ~ShowStats() override = default;
 
+    // Render an immutable capture from another process in the existing ShowStats
+    // views. No AdvancedTimer registry mutation, fake thread, timer replay or
+    // scheduling occurs: the same tables, frames, timeline and charts consume
+    // the original snapshot from disk.
+    void drawArchivedSnapshot(const Snapshot& snapshot, const std::string& identity) {
+        if (m_archived_identity!=identity) {
+            m_archived_identity=identity;
+            m_selected_row_path.clear();
+            m_distribution_root_path.clear();
+            m_frame_root_path.clear();
+            m_frame_parent_path.clear();
+            m_timeline_root_path.clear();
+            m_timeline_selected_task_path.clear();
+            m_visibility_overrides.clear();
+            m_branch_expanded.clear();
+            m_frame_cache=FramePlotCache{};
+        }
+        ImGui::PushID(this);
+        ImGui::TextDisabled("Archived AdvancedTimer snapshot — read-only; no simulation running");
+        if(ImGui::SmallButton("Copy capture as Markdown")) {
+            const std::string report=Timer::snapshotToMarkdown(snapshot);
+            ImGui::SetClipboardText(report.c_str());
+        }
+        if(m_selected_row_path.empty()) {
+            m_selected_row_path=defaultAnalysisPath(snapshot);
+            if(m_selected_row_path.empty())
+                if(const TimerStats* hottest=hottestTimer(snapshot))
+                    m_selected_row_path=hottest->path;
+        }
+        initializeAnalysisDefaults(snapshot);
+        drawSummary(snapshot);
+        drawMainTabs(snapshot);
+        drawAuxiliaryWindows(&snapshot);
+        ImGui::PopID();
+    }
+
     void draw(MainWindow *) override {
         drawGlobalToolbar();
 
@@ -105,19 +139,16 @@ public:
         if (threads.empty()) {
             ImGui::Separator();
             ImGui::TextDisabled("No instrumented thread has called AdvancedTimer yet.");
-            drawIndependentInspector();
             return;
         }
 
         ensureSelectedThread(threads);
         if (!drawThreadSelector(threads)) {
-            drawIndependentInspector();
             return;
         }
 
         const Timer::ThreadInfo * info = findThreadInfo(threads, m_selected_id);
         if (!info) {
-            drawIndependentInspector();
             return;
         }
 
@@ -127,7 +158,6 @@ public:
         // The last completed snapshot is also used to populate timer selectors.
         // Capture controls therefore never require the user to type a timer name.
         const SnapshotPtr snapshot = Timer::getLatestSnapshot(m_selected_id);
-        archiveCompletedCaptures(m_selected_id);
 
         drawCaptureConfiguration(*info, snapshot.get());
         drawCaptureStatus(*info);
@@ -136,7 +166,6 @@ public:
             ImGui::Separator();
             ImGui::TextDisabled("Waiting for the first completed capture...");
             drawAuxiliaryWindows(nullptr);
-            drawIndependentInspector();
             return;
         }
 
@@ -154,14 +183,12 @@ public:
 
         initializeAnalysisDefaults(*snapshot);
 
-        // Preserve the complete, original ShowStats diagnostics by default.
-        // Multi-run inspection augments, never replaces, the live profiler.
+        // Show one completed capture using the same views as archived snapshots.
         drawSummary(*snapshot);
         drawActionToolbar(*snapshot);
         drawMainTabs(*snapshot);
         handleCopyShortcut(*snapshot);
         drawAuxiliaryWindows(snapshot.get());
-        drawIndependentInspector();
     }
 
 private:
@@ -201,41 +228,6 @@ private:
         ImGui::SameLine();
         ImGui::TextDisabled("Capture boundaries are independent from GUI refresh.");
         ImGui::SameLine();
-        if(ImGui::Button("Open comparison window"))m_open_inspector=true;
-    }
-
-    // All source mutation stays in ShowStats; the viewer consumes only const
-    // archived captures. Existing AdvancedTimer double buffers are untouched.
-    void drawCaptureArchiveControls() {
-        int count=static_cast<int>(std::min(d_compare_capacity.getValue(),1000u));
-        ImGui::SetNextItemWidth(85.0f);
-        if(ImGui::InputInt("Keep last periods",&count)) {
-            count=std::clamp(count,1,1000);
-            d_compare_capacity.setValue(static_cast<unsigned>(count));
-            m_saved_runs.retainNewestMatching("advanced-timer/",
-                static_cast<std::size_t>(count));
-        }
-        ImGui::SameLine();
-        ImGui::TextDisabled("%zu captures; %zu total runs",
-            m_saved_runs.matchingCount("advanced-timer/"),m_saved_runs.runs().size());
-    }
-    void archiveCompletedCaptures(const std::thread::id& thread_id) {
-        // AdvancedTimer publishes immutable double-buffer snapshots into a
-        // bounded history. Draining history (not just latest) prevents skipped
-        // periods when capture cadence is faster than ImGui redraw cadence.
-        auto& latest=m_last_archived_index[thread_id];
-        for(const auto& snapshot:Timer::getSnapshotHistory(thread_id)) {
-            if(!snapshot || snapshot->capture.index<=latest)continue;
-            const auto next=toComparisonRun(*snapshot);
-            m_saved_runs.upsert(next);
-            latest=snapshot->capture.index;
-            m_saved_runs.retainNewestMatching("advanced-timer/",
-                std::max<std::size_t>(1,d_compare_capacity.getValue()));
-        }
-    }
-    void drawIndependentInspector() {
-        m_run_inspector.drawWindow("Profiler capture inspector",&m_open_inspector,
-                                   m_saved_runs,&m_action_status);
     }
 
     void ensureSelectedThread(const std::vector<Timer::ThreadInfo> & threads) {
@@ -271,7 +263,7 @@ private:
                     m_frame_root_path.clear();
                     m_frame_parent_path.clear();
                     m_timeline_root_path.clear();
-                    m_baseline.reset();
+                    m_timeline_selected_task_path.clear();
                 }
                 if (is_selected)
                     ImGui::SetItemDefaultFocus();
@@ -474,19 +466,6 @@ private:
         if (ImGui::Button("Copy selected subtree") && !m_selected_row_path.empty())
             copyMarkdown(snapshot, m_selected_row_path);
         ImGui::SameLine();
-        if (ImGui::Button("Set baseline")) {
-            m_baseline = std::make_shared<const Snapshot>(snapshot);
-            m_saved_runs.upsert(toComparisonRun(snapshot));
-            m_action_status = "Baseline pinned to capture " +
-                              std::to_string(snapshot.capture.index);
-        }
-
-        if (m_baseline) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("Baseline #%llu",
-                                static_cast<unsigned long long>(m_baseline->capture.index));
-        }
-
         if (!m_selected_row_path.empty()) {
             ImGui::SameLine();
             ImGui::TextDisabled("| selected: %s", m_selected_row_path.c_str());
@@ -525,16 +504,6 @@ private:
 
         if (ImGui::BeginTabItem("Values")) {
             drawValuesTab(snapshot);
-            ImGui::EndTabItem();
-        }
-
-        // Original pinned-capture comparison plus the optional multi-run
-        // comparison are accessible without obscuring timeline/diagram/table.
-        if (ImGui::BeginTabItem("Compare")) {
-            drawCaptureArchiveControls();
-            if (ImGui::Button("Open side-by-side comparison window"))
-                m_open_inspector=true;
-            drawCompareTab(snapshot);
             ImGui::EndTabItem();
         }
 
@@ -1210,6 +1179,7 @@ private:
         // recorded levels before applying visibility filters so the selector
         // retains intermediate, possibly empty, levels (e.g. levels 0..5).
         std::vector<const TimelineRecord *> events;
+        std::map<std::string, int> observed_levels;
         unsigned max_relative_level = 0;
         for (const auto & event : snapshot.timeline) {
             if (!eventInside(snapshot, event, root.event_id) || event.level < root.level)
@@ -1217,14 +1187,20 @@ private:
             max_relative_level = std::max(max_relative_level, event.level - root.level);
             // Level zero is the selected call itself and must remain visible,
             // even when the generic timer-path filter hides this root path.
-            if (event.event_id == root.event_id || isPathVisible(event.path))
+            if (event.event_id == root.event_id || isPathVisible(event.path)) {
                 events.push_back(&event);
+                observed_levels.emplace(event.path,
+                    static_cast<int>(event.level - root.level));
+            }
         }
         std::sort(events.begin(), events.end(), [](const TimelineRecord * a, const TimelineRecord * b) {
             if (a->start_ms != b->start_ms) return a->start_ms < b->start_ms;
             if (a->level != b->level) return a->level < b->level;
             return a->end_ms > b->end_ms;
         });
+
+        if (observed_levels.find(m_timeline_selected_task_path) == observed_levels.end())
+            m_timeline_selected_task_path = root.path;
 
         const int max_level = static_cast<int>(std::min<unsigned>(
             max_relative_level, static_cast<unsigned>(std::numeric_limits<int>::max())));
@@ -1294,6 +1270,9 @@ private:
                                           std::max(start.y, end.y));
                 draw_list->AddRectFilled(top_left, bottom_right,
                                          timelineTaskColor(event->path), 2.0f);
+                if (event->path == m_timeline_selected_task_path)
+                    draw_list->AddRect(top_left, bottom_right,
+                                       ImGui::GetColorU32(ImGuiCol_Text), 2.0f, 0, 2.0f);
 
                 if (plot_hovered && mouse.x >= top_left.x && mouse.x <= bottom_right.x &&
                     mouse.y >= top_left.y && mouse.y <= bottom_right.y) {
@@ -1306,6 +1285,8 @@ private:
             ImPlot::PopPlotClipRect();
 
             if (hovered_event) {
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                    m_timeline_selected_task_path = hovered_event->path;
                 ImGui::BeginTooltip();
                 ImGui::TextUnformatted(hovered_event->label.c_str());
                 ImGui::TextDisabled("%s", hovered_event->path.c_str());
@@ -1325,6 +1306,15 @@ private:
                                 m_timeline_draw_limit);
         ImGui::TextDisabled("Colors identify task paths. Empty time spans are idle at this level; hover a bar to identify its task.");
 
+        ImGui::Separator();
+        ImGui::TextUnformatted("Task hierarchy");
+        ImGui::TextDisabled("Select any task to show all tasks at its nesting level. Highlighted rows are displayed above.");
+        int tree_level = level;
+        drawTaskTree(snapshot, "TimelineTaskTree", root.path,
+                     m_timeline_selected_task_path, tree_level, &observed_levels);
+        if (tree_level != level)
+            d_timeline_level.setValue(tree_level);
+
         // Keep the readable table aligned with the selected level. The time
         // order matches the plot, rather than silently mixing all depths.
         if (ImGui::BeginTable("TimelineEvents", 5,
@@ -1343,9 +1333,14 @@ private:
                 for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
                     const TimelineRecord & event = *level_events[static_cast<std::size_t>(i)];
                     ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(event.label.c_str());
+                    ImGui::TableSetColumnIndex(0);
+                    ImGui::PushID(event.event_id);
+                    if (ImGui::Selectable(event.label.c_str(),
+                                          event.path == m_timeline_selected_task_path))
+                        m_timeline_selected_task_path = event.path;
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("%s", event.path.c_str());
+                    ImGui::PopID();
                     ImGui::TableSetColumnIndex(1); ImGui::Text("%.4f", event.start_ms - root.start_ms);
                     ImGui::TableSetColumnIndex(2); ImGui::Text("%.4f", eventDuration(event));
                     ImGui::TableSetColumnIndex(3); ImGui::Text("%.4f", event.self_ms);
@@ -1484,190 +1479,6 @@ private:
                 ImGui::EndTable();
             }
         }
-    }
-
-    // The existing single-capture comparison below remains intact. The run
-    // model is also used by Assist Test and can ingest its CSV without a
-    // simulation thread, solver singleton or shared-memory connection.
-    static profiling::Run toComparisonRun(const Snapshot & snapshot) {
-        profiling::Run run;
-        run.id="advanced-timer/"+snapshot.capture.thread_name+"/"+
-               std::to_string(snapshot.capture.index);
-        run.label=snapshot.capture.config.run_label.empty()
-            ? ("Capture #"+std::to_string(snapshot.capture.index)+" / "+
-               snapshot.capture.thread_name)
-            : (snapshot.capture.config.run_label+" / capture #"+
-               std::to_string(snapshot.capture.index));
-        run.source="AdvancedTimer";
-        profiling::addMetric(run,"wall_ms",snapshot.capture.wall_ms,"ms");
-        profiling::addMetric(run,"scope_ms",snapshot.capture.scope_ms,"ms");
-        profiling::addMetric(run,"coverage_percent",snapshot.capture.coverage_percent,"%");
-        profiling::addMetric(run,"trigger_calls",
-            static_cast<double>(snapshot.capture.trigger_calls));
-        profiling::addMetric(run,"trigger_hz",snapshot.capture.trigger_hz,"Hz");
-        for(const auto& timer:snapshot.timers) {
-            profiling::addMetric(run,"timer/"+timer.path+"/inclusive_ms",timer.total_ms,"ms");
-            profiling::addMetric(run,"timer/"+timer.path+"/self_ms",timer.self_total_ms,"ms");
-            profiling::addMetric(run,"timer/"+timer.path+"/mean_ms",timer.mean_ms,"ms");
-            profiling::addMetric(run,"timer/"+timer.path+"/calls",
-                static_cast<double>(timer.calls));
-        }
-        for(const auto& value:snapshot.values) {
-            profiling::addMetric(run,"value/"+value.path+"/last",value.last);
-            profiling::addMetric(run,"value/"+value.path+"/mean",value.mean);
-        }
-        for(const auto& event:snapshot.timeline)
-            profiling::addSample(run,"timer/"+event.path+"/duration_ms",
-                event.start_ms,std::max(0.0,event.end_ms-event.start_ms));
-        return run;
-    }
-
-    // Import and comparison remain accessible even before a live timer has
-    // produced a first capture; this is what makes ShowStats a reusable offline
-    // analysis frontend as well as an in-simulation profiler.
-    void drawStoredRunComparison() {
-        ImGui::SetNextItemWidth(360.0f);
-        ImGui::InputText("Solver metrics CSV",m_compare_import_file,
-                         sizeof(m_compare_import_file));
-        ImGui::SameLine();
-        if(ImGui::Button("Import benchmark runs")) {
-            try {
-                const auto count=m_saved_runs.importSolverBundle(m_compare_import_file);
-                m_action_status="Imported "+std::to_string(count)+" benchmark runs";
-                m_compare_candidate=static_cast<int>(m_saved_runs.runs().size())-1;
-            } catch(const std::exception& e) {
-                m_action_status=e.what();
-            }
-        }
-        profiling::drawComparison(m_saved_runs,m_compare_baseline,
-                                  m_compare_candidate,&m_action_status);
-        if(!m_action_status.empty())ImGui::TextWrapped("%s",m_action_status.c_str());
-    }
-
-    void drawCompareTab(const Snapshot & current) {
-        if(ImGui::Button("Keep current capture as run")) {
-            m_saved_runs.upsert(toComparisonRun(current));
-            m_action_status="Saved capture for multi-run comparison";
-            m_compare_candidate=static_cast<int>(m_saved_runs.runs().size())-1;
-        }
-        ImGui::Separator();
-        drawStoredRunComparison();
-        ImGui::Separator();
-        ImGui::TextDisabled("Legacy pinned-capture timer comparison:");
-        if (!m_baseline) {
-            ImGui::TextDisabled("Pin a capture with 'Set as baseline' to compare optimization runs.");
-            return;
-        }
-
-        ImGui::Text("Baseline #%llu (%s)  ->  Current #%llu (%s)",
-                    static_cast<unsigned long long>(m_baseline->capture.index),
-                    m_baseline->capture.config.run_label.c_str(),
-                    static_cast<unsigned long long>(current.capture.index),
-                    current.capture.config.run_label.c_str());
-
-        if (ImGui::BeginTable("CompareSummary", 5,
-                              ImGuiTableFlags_Borders |
-                                  ImGuiTableFlags_RowBg)) {
-            ImGui::TableSetupColumn("Metric");
-            ImGui::TableSetupColumn("Baseline");
-            ImGui::TableSetupColumn("Current");
-            ImGui::TableSetupColumn("Delta");
-            ImGui::TableSetupColumn("Delta %");
-            ImGui::TableHeadersRow();
-            compareSummaryRow("Wall ms", m_baseline->capture.wall_ms, current.capture.wall_ms);
-            compareSummaryRow("Measured scope ms", m_baseline->capture.scope_ms, current.capture.scope_ms);
-            compareSummaryRow("Trigger Hz", m_baseline->capture.trigger_hz, current.capture.trigger_hz);
-            ImGui::EndTable();
-        }
-
-        struct CompareRow {
-            std::string path;
-            const TimerStats * before = nullptr;
-            const TimerStats * after = nullptr;
-            double abs_self_delta = 0.0;
-        };
-
-        std::map<std::string, CompareRow> rows;
-        for (const auto & timer : m_baseline->timers) {
-            auto & row = rows[timer.path];
-            row.path = timer.path;
-            row.before = &timer;
-        }
-        for (const auto & timer : current.timers) {
-            auto & row = rows[timer.path];
-            row.path = timer.path;
-            row.after = &timer;
-        }
-
-        std::vector<CompareRow *> ordered;
-        ordered.reserve(rows.size());
-        for (auto & item : rows) {
-            CompareRow & row = item.second;
-            const double before = row.before ? row.before->self_total_ms : 0.0;
-            const double after = row.after ? row.after->self_total_ms : 0.0;
-            row.abs_self_delta = std::abs(after - before);
-            ordered.push_back(&row);
-        }
-        std::sort(ordered.begin(), ordered.end(), [](const CompareRow * a, const CompareRow * b) {
-            return a->abs_self_delta > b->abs_self_delta;
-        });
-
-        const ImGuiTableFlags flags =
-            ImGuiTableFlags_Borders |
-            ImGuiTableFlags_RowBg |
-            ImGuiTableFlags_Resizable |
-            ImGuiTableFlags_ScrollY;
-        if (!ImGui::BeginTable("CompareTimers", 10, flags, ImVec2(0.0f, 420.0f)))
-            return;
-
-        ImGui::TableSetupColumn("Timer", ImGuiTableColumnFlags_WidthStretch, 2.4f);
-        ImGui::TableSetupColumn("Self before");
-        ImGui::TableSetupColumn("Self now");
-        ImGui::TableSetupColumn("Self delta");
-        ImGui::TableSetupColumn("Self delta %");
-        ImGui::TableSetupColumn("Total before");
-        ImGui::TableSetupColumn("Total now");
-        ImGui::TableSetupColumn("Mean before");
-        ImGui::TableSetupColumn("Mean now");
-        ImGui::TableSetupColumn("Calls now");
-        ImGui::TableHeadersRow();
-
-        for (const CompareRow * row : ordered) {
-            const TimerStats zero{};
-            const TimerStats & before = row->before ? *row->before : zero;
-            const TimerStats & after = row->after ? *row->after : zero;
-
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(row->path.c_str());
-            ImGui::TableSetColumnIndex(1); ImGui::Text("%.4f", before.self_total_ms);
-            ImGui::TableSetColumnIndex(2); ImGui::Text("%.4f", after.self_total_ms);
-            ImGui::TableSetColumnIndex(3); ImGui::Text("%+.4f", after.self_total_ms - before.self_total_ms);
-            ImGui::TableSetColumnIndex(4); drawPercentDelta(before.self_total_ms, after.self_total_ms);
-            ImGui::TableSetColumnIndex(5); ImGui::Text("%.4f", before.total_ms);
-            ImGui::TableSetColumnIndex(6); ImGui::Text("%.4f", after.total_ms);
-            ImGui::TableSetColumnIndex(7); ImGui::Text("%.5f", before.mean_ms);
-            ImGui::TableSetColumnIndex(8); ImGui::Text("%.5f", after.mean_ms);
-            ImGui::TableSetColumnIndex(9); ImGui::Text("%llu", static_cast<unsigned long long>(after.calls));
-        }
-
-        ImGui::EndTable();
-    }
-
-    void compareSummaryRow(const char * name, double before, double after) {
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(name);
-        ImGui::TableSetColumnIndex(1); ImGui::Text("%.6g", before);
-        ImGui::TableSetColumnIndex(2); ImGui::Text("%.6g", after);
-        ImGui::TableSetColumnIndex(3); ImGui::Text("%+.6g", after - before);
-        ImGui::TableSetColumnIndex(4); drawPercentDelta(before, after);
-    }
-
-    static void drawPercentDelta(double before, double after) {
-        if (std::abs(before) <= std::numeric_limits<double>::epsilon()) {
-            ImGui::TextDisabled("n/a");
-            return;
-        }
-        ImGui::Text("%+.2f", 100.0 * (after - before) / before);
     }
 
     void drawAuxiliaryWindows(const Snapshot * snapshot) {
@@ -1811,114 +1622,210 @@ private:
         }
     }
 
-    void drawDiagramWindow(const Snapshot & snapshot) {
-        ensureAnalysisPath(snapshot, m_distribution_root_path);
-
-        ImGui::TextUnformatted("Parent timer");
-        drawTimerPathSelector("Parent", snapshot, m_distribution_root_path);
-        if (!m_selected_row_path.empty()) {
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Use table selection"))
-                m_distribution_root_path = m_selected_row_path;
+    // Both visualizations use the same navigable hierarchy. The timeline passes
+    // concrete paths and relative depths from the selected call; the diagram
+    // uses the whole captured thread and absolute AdvancedTimer nesting levels.
+    void drawTaskTree(const Snapshot & snapshot, const char * tree_id,
+                      const std::string & root_path, std::string & selected_path,
+                      int & displayed_level,
+                      const std::map<std::string, int> * observed_levels = nullptr) {
+        std::map<std::string, const TimerStats *> nodes;
+        for (const auto & timer : snapshot.timers) {
+            if (!root_path.empty() && !pathInside(timer.path, root_path))
+                continue;
+            if (observed_levels &&
+                observed_levels->find(timer.path) == observed_levels->end())
+                continue;
+            nodes.emplace(timer.path, &timer);
         }
 
-        const TimerStats * root = Timer::findTimer(snapshot, m_distribution_root_path);
-        if (!root) {
-            ImGui::TextDisabled("No timer selected.");
+        ImGui::PushID(tree_id);
+        if (nodes.empty()) {
+            ImGui::TextDisabled("No task hierarchy available in this capture.");
+            ImGui::PopID();
             return;
         }
 
-        drawDistributionBreadcrumb(snapshot, *root);
+        std::map<std::string, std::vector<const TimerStats *>> children;
+        for (const auto & [path, timer] : nodes) {
+            // A scoped root, or a child whose parent was filtered out, is a
+            // top-level entry in this view. Its recorded depth is unchanged.
+            const std::string parent = nodes.count(timer->parent_path)
+                                           ? timer->parent_path : std::string();
+            children[parent].push_back(timer);
+        }
+        for (auto & [parent, siblings] : children) {
+            std::sort(siblings.begin(), siblings.end(),
+                      [](const TimerStats * a, const TimerStats * b) {
+                          return a->path < b->path;
+                      });
+        }
 
-        std::vector<const TimerStats *> children;
-        double visible_children_total = 0.0;
-        double hidden_children_total = 0.0;
-        for (const auto & timer : snapshot.timers) {
-            if (timer.parent_path != root->path)
-                continue;
-            if (isPathVisible(timer.path)) {
-                children.push_back(&timer);
-                visible_children_total += timer.total_ms;
+        ImGui::BeginChild("##task-tree-scroll", ImVec2(0.0f, 215.0f), true);
+        std::function<void(const TimerStats *)> visit;
+        visit = [&](const TimerStats * timer) {
+            const auto level_it = observed_levels
+                                      ? observed_levels->find(timer->path)
+                                      : std::map<std::string, int>::const_iterator{};
+            const int task_level = observed_levels
+                                       ? level_it->second
+                                       : static_cast<int>(timer->level);
+            const auto children_it = children.find(timer->path);
+            const bool has_children = children_it != children.end() &&
+                                      !children_it->second.empty();
+            const bool enabled = isPathVisible(timer->path);
+            const bool at_displayed_level = enabled && task_level == displayed_level;
+            const bool specifically_selected = selected_path == timer->path;
+            ImGui::PushID(timer->path.c_str());
+            ImGuiTreeNodeFlags flags =
+                ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
+            if (at_displayed_level)
+                flags |= ImGuiTreeNodeFlags_Selected;
+            if (!has_children)
+                flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+            else
+                ImGui::SetNextItemOpen(task_level <= (observed_levels ? 1 : 0),
+                                       ImGuiCond_Once);
+
+            if (!enabled)
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            const std::string label = (specifically_selected ? "> " : "  ") +
+                                      timer->label + "  [level " +
+                                      std::to_string(task_level) + "]";
+            const bool expanded = ImGui::TreeNodeEx("##task", flags, "%s", label.c_str());
+            if (!enabled)
+                ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", timer->path.c_str());
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Left) &&
+                !ImGui::IsItemToggledOpen()) {
+                selected_path = timer->path;
+                displayed_level = task_level;
+                m_selected_row_path = timer->path;
+                d_selected_timer.setValue(timer->path);
             }
-            else {
-                hidden_children_total += timer.total_ms;
+            if (expanded && has_children) {
+                for (const TimerStats * child : children_it->second)
+                    visit(child);
+                ImGui::TreePop();
+            }
+            ImGui::PopID();
+        };
+
+        auto roots = children.find(std::string());
+        if (roots != children.end()) {
+            for (const TimerStats * timer : roots->second)
+                visit(timer);
+        }
+        ImGui::EndChild();
+        ImGui::PopID();
+    }
+
+    void drawDiagramWindow(const Snapshot & snapshot) {
+        ensureAnalysisPath(snapshot, m_distribution_root_path);
+        ImGui::TextUnformatted("Selected task");
+        drawTimerPathSelector("Task", snapshot, m_distribution_root_path);
+        if (!m_selected_row_path.empty()) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Use table selection") &&
+                Timer::findTimer(snapshot, m_selected_row_path))
+                m_distribution_root_path = m_selected_row_path;
+        }
+
+        const TimerStats * selected = Timer::findTimer(snapshot, m_distribution_root_path);
+        if (!selected) {
+            ImGui::TextDisabled("No task selected.");
+            return;
+        }
+
+        const unsigned selected_level = selected->level;
+        std::vector<const TimerStats *> peers;
+        double level_total_ms = 0.0;
+        for (const auto & timer : snapshot.timers) {
+            if (timer.level == selected_level && isPathVisible(timer.path)) {
+                peers.push_back(&timer);
+                level_total_ms += std::max(0.0, timer.total_ms);
             }
         }
-        std::sort(children.begin(), children.end(), [](const TimerStats * a, const TimerStats * b) {
-            return a->total_ms > b->total_ms;
-        });
+        std::sort(peers.begin(), peers.end(),
+                  [](const TimerStats * a, const TimerStats * b) {
+                      return a->total_ms > b->total_ms;
+                  });
 
-        const double root_total = std::max(0.0, root->total_ms);
-        double self_total = std::max(0.0, root->self_total_ms);
-        const double accounted = visible_children_total + hidden_children_total + self_total;
-        const double residual = std::max(0.0, root_total - accounted);
-
-        ImGui::Text("%s | total %.4f ms | calls %llu | mean %.4f ms",
-                    root->path.c_str(), root_total,
-                    static_cast<unsigned long long>(root->calls), root->mean_ms);
-        ImGui::TextDisabled("Pie = direct children of this node + self time. Percentages are relative to this parent only.");
+        ImGui::Text("Level %u | %zu visible tasks | %.4f ms summed at this level",
+                    selected_level, peers.size(), level_total_ms);
+        ImGui::TextDisabled("Pie = time share among tasks at the selected nesting level; nested levels are not added together.");
 
         std::vector<std::string> label_storage;
         std::vector<const char *> labels;
         std::vector<double> values;
-        const auto as_percent = [root_total](double value) {
-            return root_total > 0.0 ? 100.0 * value / root_total : 0.0;
-        };
-        for (const TimerStats * child : children) {
-            label_storage.push_back(child->label + "###diagram_" + child->path);
-            values.push_back(as_percent(child->total_ms));
+        label_storage.reserve(peers.size());
+        values.reserve(peers.size());
+        labels.reserve(peers.size());
+        for (const TimerStats * peer : peers) {
+            label_storage.push_back(peer->label + "###diagram_" + peer->path);
+            values.push_back(level_total_ms > 0.0
+                                 ? 100.0 * std::max(0.0, peer->total_ms) / level_total_ms
+                                 : 0.0);
         }
-        if (self_total > 0.0) {
-            label_storage.push_back("<self>");
-            values.push_back(as_percent(self_total));
-        }
-        if (hidden_children_total > 0.0) {
-            label_storage.push_back("<filtered>");
-            values.push_back(as_percent(hidden_children_total));
-        }
-        if (residual > 1e-9) {
-            label_storage.push_back("<unaccounted>");
-            values.push_back(as_percent(residual));
-        }
-        labels.reserve(label_storage.size());
-        for (const auto & label : label_storage)
+        for (const std::string & label : label_storage)
             labels.push_back(label.c_str());
 
-        if (!values.empty() && ImPlot::BeginPlot("Direct children distribution",
-                                                 ImVec2(-1.0f, 340.0f),
-                                                 ImPlotFlags_Equal)) {
+        if (level_total_ms > 0.0 &&
+            ImPlot::BeginPlot("Same-level task distribution", ImVec2(-1.0f, 340.0f),
+                              ImPlotFlags_Equal)) {
             ImPlot::SetupLegend(ImPlotLocation_NorthEast, ImPlotLegendFlags_None);
-            ImPlot::PlotPieChart(labels.data(), values.data(), static_cast<int>(values.size()),
+            ImPlot::PlotPieChart(labels.data(), values.data(),
+                                 static_cast<int>(values.size()),
                                  0.5, 0.5, 0.44, "%.1f%%", 90.0);
             ImPlot::EndPlot();
         }
+        else {
+            ImGui::TextDisabled("No measured time for visible tasks at this level.");
+        }
 
-        if (ImGui::BeginTable("DiagramChildren", 5,
+        ImGui::Separator();
+        ImGui::TextUnformatted("Task hierarchy");
+        ImGui::TextDisabled("Select any task to display every task at the same level; highlighted rows match the diagram.");
+        int tree_level = static_cast<int>(selected_level);
+        drawTaskTree(snapshot, "DiagramTaskTree", std::string(),
+                     m_distribution_root_path, tree_level);
+
+        if (ImGui::BeginTable("DiagramLevelTasks", 5,
                               ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
-                                  ImGuiTableFlags_Resizable)) {
-            ImGui::TableSetupColumn("Child", ImGuiTableColumnFlags_WidthStretch, 2.4f);
-            ImGui::TableSetupColumn("% parent");
+                                  ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY,
+                              ImVec2(0.0f, 260.0f))) {
+            ImGui::TableSetupColumn("Task", ImGuiTableColumnFlags_WidthStretch, 2.4f);
+            ImGui::TableSetupColumn("% level");
             ImGui::TableSetupColumn("Total ms");
             ImGui::TableSetupColumn("Self ms");
             ImGui::TableSetupColumn("Calls");
             ImGui::TableHeadersRow();
-            for (const TimerStats * child : children) {
+            for (const TimerStats * peer : peers) {
                 ImGui::TableNextRow();
-                ImGui::PushID(child->path.c_str());
+                ImGui::PushID(peer->path.c_str());
                 ImGui::TableSetColumnIndex(0);
-                if (ImGui::Selectable(child->label.c_str(), false,
-                                      ImGuiSelectableFlags_SpanAllColumns))
-                    m_distribution_root_path = child->path;
+                if (ImGui::Selectable(peer->label.c_str(),
+                                      peer->path == m_distribution_root_path,
+                                      ImGuiSelectableFlags_SpanAllColumns)) {
+                    m_distribution_root_path = peer->path;
+                    m_selected_row_path = peer->path;
+                    d_selected_timer.setValue(peer->path);
+                }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", peer->path.c_str());
                 ImGui::TableSetColumnIndex(1);
-                ImGui::Text("%.2f", root_total > 0.0 ? 100.0 * child->total_ms / root_total : 0.0);
-                ImGui::TableSetColumnIndex(2); ImGui::Text("%.4f", child->total_ms);
-                ImGui::TableSetColumnIndex(3); ImGui::Text("%.4f", child->self_total_ms);
-                ImGui::TableSetColumnIndex(4); ImGui::Text("%llu", static_cast<unsigned long long>(child->calls));
+                ImGui::Text("%.2f", level_total_ms > 0.0
+                                         ? 100.0 * std::max(0.0, peer->total_ms) / level_total_ms
+                                         : 0.0);
+                ImGui::TableSetColumnIndex(2); ImGui::Text("%.4f", peer->total_ms);
+                ImGui::TableSetColumnIndex(3); ImGui::Text("%.4f", peer->self_total_ms);
+                ImGui::TableSetColumnIndex(4);
+                ImGui::Text("%llu", static_cast<unsigned long long>(peer->calls));
                 ImGui::PopID();
             }
             ImGui::EndTable();
         }
-        ImGui::TextDisabled("Select a child in the table to drill down; use the breadcrumb above to go back up.");
     }
 
     void handleCopyShortcut(const Snapshot & snapshot) {
@@ -2266,6 +2173,7 @@ private:
 
 
 private:
+    std::string m_archived_identity;
     std::thread::id m_selected_id;
 
     CaptureConfig m_editor;
@@ -2280,6 +2188,7 @@ private:
     std::string m_frame_root_path;
     std::string m_frame_parent_path;
     std::string m_timeline_root_path;
+    std::string m_timeline_selected_task_path;
 
     int m_inspect_call = 1;
     bool m_breakdown_per_call = true;
@@ -2288,14 +2197,6 @@ private:
     std::map<std::string, bool> m_visibility_overrides;
     std::string m_selected_row_path;
 
-    SnapshotPtr m_baseline;
-    profiling::RunCollection m_saved_runs;
-    profiling::RunInspector m_run_inspector;
-    std::map<std::thread::id,std::uint64_t> m_last_archived_index;
-    bool m_open_inspector=false;
-    int m_compare_baseline=0;
-    int m_compare_candidate=0;
-    char m_compare_import_file[1024]={};
     std::string m_action_status;
 
     char m_timer_filter[256];
