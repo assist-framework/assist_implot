@@ -1270,7 +1270,7 @@ private:
             for (const TimelineRecord * e : level.events) {
                 const double from = std::max(0.0, e->start_ms - root.start_ms);
                 const double until = std::min(duration, e->end_ms - root.start_ms);
-                if (until <= from) continue;
+                if (until <= from && e->kind != TimelineRecord::Kind::Value) continue;
                 level.active_ms += std::max(0.0, until - std::max(from, covered));
                 covered = std::max(covered, until);
                 level.min_ms = std::min(level.min_ms, from);
@@ -1376,7 +1376,9 @@ private:
                     break;
                 const double start_ms = std::max(0.0, event->start_ms - root.start_ms);
                 const double end_ms = std::min(root_duration, event->end_ms - root.start_ms);
-                if (end_ms <= start_ms || end_ms < visible_limits.X.Min)
+                const bool is_value = event->kind == TimelineRecord::Kind::Value;
+                if ((end_ms <= start_ms && !is_value) ||
+                    end_ms < visible_limits.X.Min)
                     continue;
                 if (start_ms > visible_limits.X.Max)
                     break; // sorted by start time
@@ -1394,7 +1396,7 @@ private:
                 }
                 const ImVec2 top_left(std::min(start.x, end.x),
                                       std::min(start.y, end.y));
-                const ImVec2 bottom_right(std::max(start.x + 1.0f, end.x),
+                const ImVec2 bottom_right(std::max(start.x + (is_value ? 3.0f : 1.0f), end.x),
                                           std::max(start.y, end.y));
                 const auto color = tc.colors.find(event->path);
                 draw_list->AddRectFilled(top_left, bottom_right,
@@ -1422,8 +1424,12 @@ private:
                 ImGui::TextDisabled("%s", hovered_event->path.c_str());
                 ImGui::Separator();
                 ImGui::Text("Start: %.4f ms", hovered_event->start_ms - root.start_ms);
-                ImGui::Text("Duration: %.4f ms", eventDuration(*hovered_event));
-                ImGui::Text("Self: %.4f ms", hovered_event->self_ms);
+                if (hovered_event->kind == TimelineRecord::Kind::Value)
+                    ImGui::Text("Value: %.9g (instantaneous)", hovered_event->value);
+                else {
+                    ImGui::Text("Duration: %.4f ms", eventDuration(*hovered_event));
+                    ImGui::Text("Self: %.4f ms", hovered_event->self_ms);
+                }
                 ImGui::EndTooltip();
             }
             ImPlot::EndPlot();
@@ -1434,7 +1440,7 @@ private:
         else if (level_events.size() > m_timeline_draw_limit)
             ImGui::TextDisabled("Displaying at most %zu intervals; table includes all calls.",
                                 m_timeline_draw_limit);
-        ImGui::TextDisabled("Colors identify task paths. Empty time spans are idle at this level; hover a bar to identify its task.");
+        ImGui::TextDisabled("Bars show timers; narrow markers show timestamped valSet samples. Empty spans are idle.");
 
         ImGui::Separator();
         ImGui::TextUnformatted("Task hierarchy");
@@ -1496,6 +1502,10 @@ private:
                         m_timeline_selected_task_path = event.path;
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("%s", event.path.c_str());
+                    if (event.kind == TimelineRecord::Kind::Value) {
+                        ImGui::SameLine();
+                        ImGui::Text("= %.9g", event.value);
+                    }
                     ImGui::PopID();
                     ImGui::TableSetColumnIndex(1); ImGui::Text("%.4f", event.start_ms - root.start_ms);
                     ImGui::TableSetColumnIndex(2); ImGui::Text("%.4f", eventDuration(event));
