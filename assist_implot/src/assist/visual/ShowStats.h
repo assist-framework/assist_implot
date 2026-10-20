@@ -112,6 +112,9 @@ public:
             m_visibility_overrides.clear();
             m_branch_expanded.clear();
             m_frame_cache=FramePlotCache{};
+            m_timeline_cache.invalidate();
+            m_timeline_axis_key.clear();
+            m_pie_cache = PieCache{};
         }
         ImGui::PushID(this);
         ImGui::TextDisabled("Archived AdvancedTimer snapshot — read-only; no simulation running");
@@ -235,6 +238,9 @@ private:
             return;
         m_selected_id = threads.front().id;
         m_editor_valid = false;
+        m_timeline_cache.invalidate();
+        m_timeline_axis_key.clear();
+        m_pie_cache = PieCache{};
     }
 
     bool drawThreadSelector(const std::vector<Timer::ThreadInfo> & threads) {
@@ -264,6 +270,9 @@ private:
                     m_frame_parent_path.clear();
                     m_timeline_root_path.clear();
                     m_timeline_selected_task_path.clear();
+                    m_timeline_cache.invalidate();
+                    m_timeline_axis_key.clear();
+                    m_pie_cache = PieCache{};
                 }
                 if (is_selected)
                     ImGui::SetItemDefaultFocus();
@@ -1150,6 +1159,132 @@ private:
         return ImColor::HSV(hue, 0.60f, 0.90f);
     }
 
+    // A snapshot is immutable: index its event graph once; only rebuild the
+    // selected call's level layout when call or visibility settings change.
+    struct TimelineDisplayCache {
+        struct Level {
+            std::vector<const TimelineRecord *> events;
+            double active_ms = 0.0;
+            double min_ms = std::numeric_limits<double>::infinity();
+            double max_ms = 0.0;
+        };
+        const Snapshot * snapshot = nullptr;
+        std::uint64_t capture = 0;
+        std::size_t count = 0;
+        std::uint64_t selected_call = 0;
+        std::size_t visibility_revision = 0;
+        std::size_t revision = 0;
+        unsigned max_level = 0;
+        std::unordered_map<std::uint64_t, const TimelineRecord *> by_id;
+        std::unordered_map<std::uint64_t, std::vector<const TimelineRecord *>> children;
+        std::unordered_map<std::string, std::vector<const TimelineRecord *>> calls;
+        std::unordered_map<std::string, ImU32> colors;
+        std::unordered_map<std::string, double> inclusive_ms;
+        std::map<std::string, int> path_levels;
+        std::vector<Level> levels;
+
+        void invalidate() {
+            snapshot = nullptr;
+            selected_call = 0;
+            count = 0;
+            by_id.clear();
+            children.clear();
+            calls.clear();
+            colors.clear();
+            inclusive_ms.clear();
+            path_levels.clear();
+            levels.clear();
+            ++revision;
+        }
+    };
+
+    void ensureTimelineIndex(const Snapshot & snapshot) {
+        auto & c = m_timeline_cache;
+        if (c.snapshot == &snapshot && c.capture == snapshot.capture.index &&
+            c.count == snapshot.timeline.size()) return;
+        c.invalidate();
+        c.snapshot = &snapshot;
+        c.capture = snapshot.capture.index;
+        c.count = snapshot.timeline.size();
+        c.by_id.reserve(c.count);
+        c.children.reserve(c.count);
+        c.calls.reserve(snapshot.timers.size());
+        for (const auto & e : snapshot.timeline) {
+            c.by_id.emplace(e.event_id, &e);
+            c.children[e.parent_event_id].push_back(&e);
+            c.calls[e.path].push_back(&e);
+        }
+        for (auto & entry : c.calls) {
+            std::sort(entry.second.begin(), entry.second.end(),
+                      [](const TimelineRecord * a, const TimelineRecord * b) {
+                          return a->start_ms == b->start_ms ? a->event_id < b->event_id
+                                                             : a->start_ms < b->start_ms;
+                      });
+            c.colors.emplace(entry.first, timelineTaskColor(entry.first));
+        }
+    }
+
+    void ensureTimelineCall(const TimelineRecord & root) {
+        auto & c = m_timeline_cache;
+        if (c.selected_call == root.event_id &&
+            c.visibility_revision == m_visibility_revision && !c.levels.empty()) return;
+        c.selected_call = root.event_id;
+        c.visibility_revision = m_visibility_revision;
+        ++c.revision;
+        c.inclusive_ms.clear();
+        c.path_levels.clear();
+        c.levels.clear();
+        c.max_level = 0;
+        const double duration = eventDuration(root);
+        std::unordered_map<std::string, bool> visible;
+        visible.reserve(c.calls.size());
+        std::vector<const TimelineRecord *> pending{&root};
+        std::size_t count = 0;
+        while (!pending.empty() && count++ < c.count + 1) {
+            const TimelineRecord * e = pending.back();
+            pending.pop_back();
+            if (e->level < root.level) continue;
+            const unsigned level = e->level - root.level;
+            c.max_level = std::max(c.max_level, level);
+            c.inclusive_ms[e->path] += eventDuration(*e);
+            auto it = visible.find(e->path);
+            if (it == visible.end())
+                it = visible.emplace(e->path, isPathVisible(e->path)).first;
+            if (e->event_id == root.event_id || it->second) {
+                if (c.levels.size() <= level) c.levels.resize(static_cast<std::size_t>(level) + 1);
+                c.levels[level].events.push_back(e);
+                c.path_levels.emplace(e->path, static_cast<int>(level));
+            }
+            const auto children = c.children.find(e->event_id);
+            if (children != c.children.end())
+                pending.insert(pending.end(), children->second.begin(), children->second.end());
+        }
+        c.levels.resize(static_cast<std::size_t>(c.max_level) + 1);
+        for (auto & level : c.levels) {
+            std::sort(level.events.begin(), level.events.end(),
+                      [](const TimelineRecord * a, const TimelineRecord * b) {
+                          return a->start_ms == b->start_ms ? a->end_ms > b->end_ms
+                                                             : a->start_ms < b->start_ms;
+                      });
+            double covered = 0.0;
+            for (const TimelineRecord * e : level.events) {
+                const double from = std::max(0.0, e->start_ms - root.start_ms);
+                const double until = std::min(duration, e->end_ms - root.start_ms);
+                if (until <= from) continue;
+                level.active_ms += std::max(0.0, until - std::max(from, covered));
+                covered = std::max(covered, until);
+                level.min_ms = std::min(level.min_ms, from);
+                level.max_ms = std::max(level.max_ms, until);
+            }
+        }
+    }
+
+    double treeDuration(const TimerStats & timer, bool concrete) const {
+        if (!concrete) return timer.total_ms;
+        auto found = m_timeline_cache.inclusive_ms.find(timer.path);
+        return found == m_timeline_cache.inclusive_ms.end() ? 0.0 : found->second;
+    }
+
     void drawTimelineTab(const Snapshot & snapshot) {
         if (snapshot.timeline.empty()) {
             ImGui::TextDisabled("No timeline data. Enable 'Keep per-call timeline' in Advanced capture settings.");
@@ -1161,12 +1296,14 @@ private:
         if (m_timeline_root_path.empty())
             return;
 
-        const auto calls = concreteCalls(snapshot, m_timeline_root_path);
-        if (calls.empty()) {
+        ensureTimelineIndex(snapshot);
+        auto & tc = m_timeline_cache;
+        const auto calls_it = tc.calls.find(m_timeline_root_path);
+        if (calls_it == tc.calls.end() || calls_it->second.empty()) {
             ImGui::TextDisabled("No concrete call of this timer was retained.");
             return;
         }
-
+        const auto & calls = calls_it->second;
         drawCallSelector(calls.size());
         const TimelineRecord & root = *calls[static_cast<std::size_t>(m_inspect_call - 1)];
         const double root_duration = eventDuration(root);
@@ -1175,29 +1312,9 @@ private:
                     root.path.c_str(), m_inspect_call, calls.size(), root_duration,
                     root.start_ms, root.end_ms);
 
-        // The selected level is relative to the chosen call. Inspect all
-        // recorded levels before applying visibility filters so the selector
-        // retains intermediate, possibly empty, levels (e.g. levels 0..5).
-        std::vector<const TimelineRecord *> events;
-        std::map<std::string, int> observed_levels;
-        unsigned max_relative_level = 0;
-        for (const auto & event : snapshot.timeline) {
-            if (!eventInside(snapshot, event, root.event_id) || event.level < root.level)
-                continue;
-            max_relative_level = std::max(max_relative_level, event.level - root.level);
-            // Level zero is the selected call itself and must remain visible,
-            // even when the generic timer-path filter hides this root path.
-            if (event.event_id == root.event_id || isPathVisible(event.path)) {
-                events.push_back(&event);
-                observed_levels.emplace(event.path,
-                    static_cast<int>(event.level - root.level));
-            }
-        }
-        std::sort(events.begin(), events.end(), [](const TimelineRecord * a, const TimelineRecord * b) {
-            if (a->start_ms != b->start_ms) return a->start_ms < b->start_ms;
-            if (a->level != b->level) return a->level < b->level;
-            return a->end_ms > b->end_ms;
-        });
+        ensureTimelineCall(root);
+        const auto & observed_levels = tc.path_levels;
+        const unsigned max_relative_level = tc.max_level;
 
         if (observed_levels.find(m_timeline_selected_task_path) == observed_levels.end())
             m_timeline_selected_task_path = root.path;
@@ -1213,39 +1330,34 @@ private:
         ImGui::SameLine();
         ImGui::TextDisabled("(relative to the selected call; gaps are idle time)");
 
-        std::vector<const TimelineRecord *> level_events;
-        level_events.reserve(events.size());
-        for (const TimelineRecord * event : events) {
-            if (event->level - root.level == static_cast<unsigned>(level))
-                level_events.push_back(event);
-        }
-
-        // Measure the union, not the sum, in case distinct events at the same
-        // recorded level overlap. Empty intervals are intentionally left blank.
-        double active_ms = 0.0;
-        double covered_until = 0.0;
-        for (const TimelineRecord * event : level_events) {
-            const double from = std::max(0.0, event->start_ms - root.start_ms);
-            const double until = std::min(root_duration, event->end_ms - root.start_ms);
-            if (until > std::max(from, covered_until))
-                active_ms += until - std::max(from, covered_until);
-            covered_until = std::max(covered_until, until);
-        }
+        const auto & display = tc.levels[static_cast<std::size_t>(level)];
+        const auto & level_events = display.events;
+        const double active_ms = display.active_ms;
         ImGui::Text("Level %d: %zu calls | %.4f ms active (%.1f%% of selected call)",
                     level, level_events.size(), active_ms,
                     root_duration > 0.0 ? 100.0 * active_ms / root_duration : 0.0);
 
-        // Give every selected call its own initial axis range while preserving
-        // ImPlot's interactive horizontal zoom and pan within that call.
-        const std::string plot_id = "Task activity###timeline_" +
-                                    std::to_string(snapshot.capture.index) + "_" +
-                                    std::to_string(root.event_id) + "_" + root.path;
-        if (ImPlot::BeginPlot(plot_id.c_str(), ImVec2(-1.0f, 170.0f),
+        // Refit once for each new capture/call/level; preserve manual zoom
+        // and pan on subsequent GUI frames.
+        const std::string axis_key = std::to_string(tc.revision) + "/" +
+            std::to_string(root.event_id) + "/" + std::to_string(level);
+        const bool refit = m_timeline_axis_key != axis_key;
+        if (refit) m_timeline_axis_key = axis_key;
+        if (ImPlot::BeginPlot("Task activity###timeline", ImVec2(-1.0f, 170.0f),
                               ImPlotFlags_NoLegend)) {
             ImPlot::SetupAxes("Time from call start (ms)", nullptr,
                               ImPlotAxisFlags_None, ImPlotAxisFlags_NoDecorations);
-            ImPlot::SetupAxisLimits(ImAxis_X1, 0.0, std::max(1e-9, root_duration),
-                                    ImPlotCond_Once);
+            if (refit) {
+                const bool available = std::isfinite(display.min_ms) &&
+                                       display.max_ms > display.min_ms;
+                const double from = available ? display.min_ms : 0.0;
+                const double until = available ? display.max_ms : root_duration;
+                const double padding = std::max(1e-6, (until - from) * 0.025);
+                const double low = std::max(0.0, from - padding);
+                const double high = std::max(low + 1e-9,
+                                             std::min(root_duration, until + padding));
+                ImPlot::SetupAxisLimits(ImAxis_X1, low, high, ImPlotCond_Always);
+            }
             ImPlot::SetupAxisLimits(ImAxis_Y1, 0.0, 1.0, ImPlotCond_Always);
 
             ImDrawList * draw_list = ImPlot::GetPlotDrawList();
@@ -1253,23 +1365,41 @@ private:
             const bool plot_hovered = ImPlot::IsPlotHovered();
             const TimelineRecord * hovered_event = nullptr;
             std::size_t drawn = 0;
+            const auto visible_limits = ImPlot::GetPlotLimits();
+            const float plot_left = ImPlot::GetPlotPos().x;
+            const std::size_t pixel_count = static_cast<std::size_t>(
+                std::max(1.0f, ImPlot::GetPlotSize().x)) + 2;
+            m_timeline_pixel_marks.assign(pixel_count, 0);
             ImPlot::PushPlotClipRect();
             for (const TimelineRecord * event : level_events) {
                 if (drawn >= m_timeline_draw_limit)
                     break;
                 const double start_ms = std::max(0.0, event->start_ms - root.start_ms);
                 const double end_ms = std::min(root_duration, event->end_ms - root.start_ms);
-                if (end_ms <= start_ms)
+                if (end_ms <= start_ms || end_ms < visible_limits.X.Min)
                     continue;
+                if (start_ms > visible_limits.X.Max)
+                    break; // sorted by start time
 
                 const ImVec2 start = ImPlot::PlotToPixels(start_ms, 0.18);
                 const ImVec2 end = ImPlot::PlotToPixels(end_ms, 0.82);
+                // Tiny intervals in the same pixel column are visually
+                // identical; submit one rectangle rather than thousands.
+                if (end.x - start.x < 1.5f) {
+                    const int pixel = static_cast<int>((start.x + end.x) * 0.5f - plot_left);
+                    if (pixel < 0 || static_cast<std::size_t>(pixel) >= pixel_count ||
+                        m_timeline_pixel_marks[static_cast<std::size_t>(pixel)])
+                        continue;
+                    m_timeline_pixel_marks[static_cast<std::size_t>(pixel)] = 1;
+                }
                 const ImVec2 top_left(std::min(start.x, end.x),
                                       std::min(start.y, end.y));
                 const ImVec2 bottom_right(std::max(start.x + 1.0f, end.x),
                                           std::max(start.y, end.y));
+                const auto color = tc.colors.find(event->path);
                 draw_list->AddRectFilled(top_left, bottom_right,
-                                         timelineTaskColor(event->path), 2.0f);
+                    color == tc.colors.end() ? timelineTaskColor(event->path) : color->second,
+                    2.0f);
                 if (event->path == m_timeline_selected_task_path)
                     draw_list->AddRect(top_left, bottom_right,
                                        ImGui::GetColorU32(ImGuiCol_Text), 2.0f, 0, 2.0f);
@@ -1315,9 +1445,34 @@ private:
         if (tree_level != level)
             d_timeline_level.setValue(tree_level);
 
+        if (m_timeline_selected_task_path != root.path &&
+            observed_levels.count(m_timeline_selected_task_path) &&
+            ImGui::SmallButton("Inspect selected subtree")) {
+            const auto selected_calls = tc.calls.find(m_timeline_selected_task_path);
+            if (selected_calls != tc.calls.end()) {
+                bool found = false;
+                for (const auto & current_level : tc.levels) {
+                    for (const TimelineRecord * e : current_level.events) {
+                        if (e->path != m_timeline_selected_task_path) continue;
+                        for (std::size_t i = 0; i < selected_calls->second.size(); ++i) {
+                            if (selected_calls->second[i]->event_id == e->event_id) {
+                                m_inspect_call = static_cast<int>(i + 1);
+                                found = true;
+                                break;
+                            }
+                        }
+                        if (found) break;
+                    }
+                    if (found) break;
+                }
+                m_timeline_root_path = m_timeline_selected_task_path;
+                d_timeline_level.setValue(0);
+            }
+        }
+
         // Keep the readable table aligned with the selected level. The time
         // order matches the plot, rather than silently mixing all depths.
-        if (ImGui::BeginTable("TimelineEvents", 5,
+        if (ImGui::BeginTable("TimelineEvents", 6,
                               ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
                                   ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable,
                               ImVec2(0.0f, 300.0f))) {
@@ -1325,6 +1480,7 @@ private:
             ImGui::TableSetupColumn("Start ms");
             ImGui::TableSetupColumn("Duration ms");
             ImGui::TableSetupColumn("Self ms");
+            ImGui::TableSetupColumn("% parent");
             ImGui::TableSetupColumn("% call");
             ImGui::TableHeadersRow();
             ImGuiListClipper clipper;
@@ -1344,7 +1500,14 @@ private:
                     ImGui::TableSetColumnIndex(1); ImGui::Text("%.4f", event.start_ms - root.start_ms);
                     ImGui::TableSetColumnIndex(2); ImGui::Text("%.4f", eventDuration(event));
                     ImGui::TableSetColumnIndex(3); ImGui::Text("%.4f", event.self_ms);
+                    const auto parent_it = tc.by_id.find(event.parent_event_id);
+                    const double parent_duration = parent_it == tc.by_id.end()
+                        ? root_duration : eventDuration(*parent_it->second);
                     ImGui::TableSetColumnIndex(4);
+                    ImGui::Text("%.2f", event.event_id == root.event_id ? 100.0 :
+                                (parent_duration > 0.0 ? 100.0 * eventDuration(event) /
+                                 parent_duration : 0.0));
+                    ImGui::TableSetColumnIndex(5);
                     ImGui::Text("%.2f", root_duration > 0.0
                                              ? 100.0 * eventDuration(event) / root_duration
                                              : 0.0);
@@ -1572,8 +1735,10 @@ private:
     }
 
     void drawFiltersWindow(const Snapshot & snapshot) {
-        if (ImGui::Button("Show all"))
+        if (ImGui::Button("Show all")) {
             m_visibility_overrides.clear();
+            ++m_visibility_revision;
+        }
         ImGui::SameLine();
         if (ImGui::Button("Hide selected subtree") && !m_selected_row_path.empty())
             setPathVisible(m_selected_row_path, false);
@@ -1656,8 +1821,10 @@ private:
         }
         for (auto & [parent, siblings] : children) {
             std::sort(siblings.begin(), siblings.end(),
-                      [](const TimerStats * a, const TimerStats * b) {
-                          return a->path < b->path;
+                      [this, observed_levels](const TimerStats * a, const TimerStats * b) {
+                          const double ta = treeDuration(*a, observed_levels != nullptr);
+                          const double tb = treeDuration(*b, observed_levels != nullptr);
+                          return ta == tb ? a->path < b->path : ta > tb;
                       });
         }
 
@@ -1689,8 +1856,18 @@ private:
 
             if (!enabled)
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            const double total = treeDuration(*timer, observed_levels != nullptr);
+            const auto parent = nodes.find(timer->parent_path);
+            const bool has_parent = parent != nodes.end();
+            const double parent_ms = has_parent
+                ? treeDuration(*parent->second, observed_levels != nullptr) : total;
+            const double percentage = has_parent
+                ? (parent_ms > 0.0 ? 100.0 * total / parent_ms : 0.0) : 100.0;
+            char detail[90];
+            std::snprintf(detail, sizeof(detail), "  %.1f%% parent | %.3f ms",
+                          percentage, total);
             const std::string label = (specifically_selected ? "> " : "  ") +
-                                      timer->label + "  [level " +
+                                      timer->label + detail + "  [level " +
                                       std::to_string(task_level) + "]";
             const bool expanded = ImGui::TreeNodeEx("##task", flags, "%s", label.c_str());
             if (!enabled)
@@ -1721,6 +1898,51 @@ private:
         ImGui::PopID();
     }
 
+    struct PieCache {
+        const Snapshot * snapshot = nullptr;
+        std::uint64_t capture = 0;
+        std::size_t count = 0;
+        std::size_t visibility = 0;
+        unsigned level = 0;
+        double total = 0.0;
+        std::vector<const TimerStats *> timers;
+        std::vector<std::string> strings;
+        std::vector<const char *> labels;
+        std::vector<double> percentages;
+    };
+
+    void ensurePieCache(const Snapshot & snapshot, unsigned level) {
+        auto & c = m_pie_cache;
+        if (c.snapshot == &snapshot && c.capture == snapshot.capture.index &&
+            c.count == snapshot.timers.size() &&
+            c.visibility == m_visibility_revision && c.level == level) return;
+        c = PieCache{};
+        c.snapshot = &snapshot;
+        c.capture = snapshot.capture.index;
+        c.count = snapshot.timers.size();
+        c.visibility = m_visibility_revision;
+        c.level = level;
+        for (const auto & timer : snapshot.timers) {
+            if (timer.level != level || !isPathVisible(timer.path)) continue;
+            c.timers.push_back(&timer);
+            c.total += std::max(0.0, timer.total_ms);
+        }
+        std::sort(c.timers.begin(), c.timers.end(),
+                  [](const TimerStats * a, const TimerStats * b) {
+                      return a->total_ms == b->total_ms ? a->path < b->path
+                                                         : a->total_ms > b->total_ms;
+                  });
+        c.strings.reserve(c.timers.size());
+        c.labels.reserve(c.timers.size());
+        c.percentages.reserve(c.timers.size());
+        for (const auto * t : c.timers) {
+            c.strings.push_back(t->label + "###diagram_" + t->path);
+            c.percentages.push_back(c.total > 0.0 ?
+                100.0 * std::max(0.0, t->total_ms) / c.total : 0.0);
+        }
+        for (const auto & label : c.strings) c.labels.push_back(label.c_str());
+    }
+
     void drawDiagramWindow(const Snapshot & snapshot) {
         ensureAnalysisPath(snapshot, m_distribution_root_path);
         ImGui::TextUnformatted("Selected task");
@@ -1739,44 +1961,20 @@ private:
         }
 
         const unsigned selected_level = selected->level;
-        std::vector<const TimerStats *> peers;
-        double level_total_ms = 0.0;
-        for (const auto & timer : snapshot.timers) {
-            if (timer.level == selected_level && isPathVisible(timer.path)) {
-                peers.push_back(&timer);
-                level_total_ms += std::max(0.0, timer.total_ms);
-            }
-        }
-        std::sort(peers.begin(), peers.end(),
-                  [](const TimerStats * a, const TimerStats * b) {
-                      return a->total_ms > b->total_ms;
-                  });
+        ensurePieCache(snapshot, selected_level);
+        const auto & peers = m_pie_cache.timers;
+        const double level_total_ms = m_pie_cache.total;
 
         ImGui::Text("Level %u | %zu visible tasks | %.4f ms summed at this level",
                     selected_level, peers.size(), level_total_ms);
         ImGui::TextDisabled("Pie = time share among tasks at the selected nesting level; nested levels are not added together.");
 
-        std::vector<std::string> label_storage;
-        std::vector<const char *> labels;
-        std::vector<double> values;
-        label_storage.reserve(peers.size());
-        values.reserve(peers.size());
-        labels.reserve(peers.size());
-        for (const TimerStats * peer : peers) {
-            label_storage.push_back(peer->label + "###diagram_" + peer->path);
-            values.push_back(level_total_ms > 0.0
-                                 ? 100.0 * std::max(0.0, peer->total_ms) / level_total_ms
-                                 : 0.0);
-        }
-        for (const std::string & label : label_storage)
-            labels.push_back(label.c_str());
-
         if (level_total_ms > 0.0 &&
             ImPlot::BeginPlot("Same-level task distribution", ImVec2(-1.0f, 340.0f),
                               ImPlotFlags_Equal)) {
             ImPlot::SetupLegend(ImPlotLocation_NorthEast, ImPlotLegendFlags_None);
-            ImPlot::PlotPieChart(labels.data(), values.data(),
-                                 static_cast<int>(values.size()),
+            ImPlot::PlotPieChart(m_pie_cache.labels.data(), m_pie_cache.percentages.data(),
+                                 static_cast<int>(m_pie_cache.percentages.size()),
                                  0.5, 0.5, 0.44, "%.1f%%", 90.0);
             ImPlot::EndPlot();
         }
@@ -2148,6 +2346,7 @@ private:
                 ++it;
         }
         m_visibility_overrides[path] = visible;
+        ++m_visibility_revision;
     }
 
     static const TimerStats * hottestTimer(const Snapshot & snapshot) {
@@ -2204,6 +2403,11 @@ private:
     char m_filter_window_text[256] = {};
 
     FramePlotCache m_frame_cache;
+    TimelineDisplayCache m_timeline_cache;
+    PieCache m_pie_cache;
+    std::size_t m_visibility_revision = 0;
+    std::string m_timeline_axis_key;
+    std::vector<unsigned char> m_timeline_pixel_marks;
 
     std::size_t m_timeline_draw_limit = 50000;
 };
