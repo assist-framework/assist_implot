@@ -570,11 +570,23 @@ private:
         }
     }
 
+    // Make truncated paths readable without requiring users to resize every
+    // profiler column. Reuse this in timer, value and breakdown tables.
+    static void showFullPathOnHover(const char * path) {
+        if (!path || !ImGui::IsItemHovered())
+            return;
+        ImGui::BeginTooltip();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 640.0f);
+        ImGui::TextUnformatted(path);
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
+
     void drawMainTimerTable(const Snapshot & snapshot) {
         ImGui::Separator();
         ImGui::TextUnformatted("TIMERS");
         ImGui::SameLine();
-        ImGui::TextDisabled("Select a row to reuse it in Diagram/Timeline; analysis views are available in the tabs above.");
+        ImGui::TextDisabled("Select a row to reuse it in Diagram/Timeline; hover a timer name to read its complete path.");
         ImGui::Separator();
 
         const ImGuiTableFlags flags =
@@ -671,8 +683,7 @@ private:
             m_selected_row_path = timer.path;
             d_selected_timer.setValue(timer.path);
         }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s", timer.path.c_str());
+        showFullPathOnHover(timer.path.c_str());
         if (indent > 0.0f)
             ImGui::Unindent(indent);
 
@@ -694,6 +705,7 @@ private:
         ImGui::SetNextItemWidth(260.0f);
         ImGui::InputTextWithHint("##ValueFilter", "filter recorded values...",
                                  m_value_filter, sizeof(m_value_filter));
+        ImGui::TextDisabled("Hover any value name for its full path (including CG iteration counters).");
 
         const ImGuiTableFlags flags =
             ImGuiTableFlags_Borders |
@@ -718,7 +730,9 @@ private:
             if (!filterMatches(value.path, m_value_filter))
                 continue;
             ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(value.path.c_str());
+            ImGui::TableSetColumnIndex(0);
+            ImGui::TextUnformatted(value.path.c_str());
+            showFullPathOnHover(value.path.c_str());
             ImGui::TableSetColumnIndex(1); ImGui::Text("%llu", static_cast<unsigned long long>(value.samples));
             ImGui::TableSetColumnIndex(2); ImGui::Text("%.6g", value.last);
             ImGui::TableSetColumnIndex(3); ImGui::Text("%.6g", value.mean);
@@ -1122,6 +1136,7 @@ private:
                     // down one level, exactly like the Diagram tab.
                     m_frame_parent_path = timer->path;
                 }
+                showFullPathOnHover(timer->path.c_str());
                 if (!is_parent)
                     ImGui::Unindent(12.0f);
 
@@ -1500,8 +1515,7 @@ private:
                     if (ImGui::Selectable(event.label.c_str(),
                                           event.path == m_timeline_selected_task_path))
                         m_timeline_selected_task_path = event.path;
-                    if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("%s", event.path.c_str());
+                    showFullPathOnHover(event.path.c_str());
                     if (event.kind == TimelineRecord::Kind::Value) {
                         ImGui::SameLine();
                         ImGui::Text("= %.9g", event.value);
@@ -1539,6 +1553,7 @@ private:
         ImGui::TableSetColumnIndex(0);
         ImGui::Indent(static_cast<float>(event.level - root.level) * 14.0f);
         ImGui::TextUnformatted(event.label.c_str());
+        showFullPathOnHover(event.path.c_str());
         ImGui::Unindent(static_cast<float>(event.level - root.level) * 14.0f);
         ImGui::TableSetColumnIndex(1); ImGui::Text("%.2f", event.event_id == root.event_id ? 100.0 : (parent_duration > 0.0 ? 100.0 * duration / parent_duration : 0.0));
         ImGui::TableSetColumnIndex(2); ImGui::Text("%.2f", root_duration > 0.0 ? 100.0 * duration / root_duration : 0.0);
@@ -1563,6 +1578,7 @@ private:
         ImGui::TableSetColumnIndex(0);
         ImGui::Indent(static_cast<float>(timer.level - root.level) * 14.0f);
         ImGui::TextUnformatted(timer.label.c_str());
+        showFullPathOnHover(timer.path.c_str());
         ImGui::Unindent(static_cast<float>(timer.level - root.level) * 14.0f);
         ImGui::TableSetColumnIndex(1); ImGui::Text("%.2f", timer.path == root.path ? 100.0 : (parent_total > 0.0 ? 100.0 * timer.total_ms / parent_total : 0.0));
         ImGui::TableSetColumnIndex(2); ImGui::Text("%.2f", root.total_ms > 0.0 ? 100.0 * timer.total_ms / root.total_ms : 0.0);
@@ -1789,6 +1805,7 @@ private:
                     setPathVisible(timer.path, visible);
                 ImGui::TableSetColumnIndex(1);
                 ImGui::TextUnformatted(timer.path.c_str());
+                showFullPathOnHover(timer.path.c_str());
                 ImGui::TableSetColumnIndex(2);
                 ImGui::Text("%u", timer.level);
                 ImGui::PopID();
@@ -1882,8 +1899,7 @@ private:
             const bool expanded = ImGui::TreeNodeEx("##task", flags, "%s", label.c_str());
             if (!enabled)
                 ImGui::PopStyleColor();
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", timer->path.c_str());
+            showFullPathOnHover(timer->path.c_str());
             if (ImGui::IsItemClicked(ImGuiMouseButton_Left) &&
                 !ImGui::IsItemToggledOpen()) {
                 selected_path = timer->path;
@@ -2020,8 +2036,7 @@ private:
                     m_selected_row_path = peer->path;
                     d_selected_timer.setValue(peer->path);
                 }
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("%s", peer->path.c_str());
+                showFullPathOnHover(peer->path.c_str());
                 ImGui::TableSetColumnIndex(1);
                 ImGui::Text("%.2f", level_total_ms > 0.0
                                          ? 100.0 * std::max(0.0, peer->total_ms) / level_total_ms
@@ -2286,6 +2301,7 @@ private:
                 const bool is_selected = timer.path == path;
                 if (ImGui::Selectable(timer.path.c_str(), is_selected))
                     path = timer.path;
+                showFullPathOnHover(timer.path.c_str());
                 if (is_selected)
                     ImGui::SetItemDefaultFocus();
             }
@@ -2314,6 +2330,7 @@ private:
             ImGui::PushID(chain[i]->path.c_str());
             if (ImGui::SmallButton(chain[i]->label.c_str()))
                 m_distribution_root_path = chain[i]->path;
+            showFullPathOnHover(chain[i]->path.c_str());
             ImGui::PopID();
             if (i + 1 < chain.size())
                 ImGui::SameLine();
