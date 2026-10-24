@@ -104,6 +104,7 @@ public:
         if (m_archived_identity!=identity) {
             m_archived_identity=identity;
             m_selected_row_path.clear();
+            m_selected_task_paths.clear();
             m_distribution_root_path.clear();
             m_frame_root_path.clear();
             m_frame_parent_path.clear();
@@ -265,6 +266,7 @@ private:
                     m_selected_id = thread.id;
                     m_editor_valid = false;
                     m_selected_row_path.clear();
+            m_selected_task_paths.clear();
                     m_distribution_root_path.clear();
                     m_frame_root_path.clear();
                     m_frame_parent_path.clear();
@@ -680,8 +682,7 @@ private:
         if (ImGui::Selectable(selectable.c_str(), selected,
                               ImGuiSelectableFlags_SpanAllColumns |
                                   ImGuiSelectableFlags_AllowOverlap)) {
-            m_selected_row_path = timer.path;
-            d_selected_timer.setValue(timer.path);
+            selectTaskPath(timer.path, m_selected_row_path, ImGui::GetIO().KeyCtrl);
         }
         showFullPathOnHover(timer.path.c_str());
         if (indent > 0.0f)
@@ -1197,6 +1198,9 @@ private:
         std::unordered_map<std::string, double> inclusive_ms;
         std::map<std::string, int> path_levels;
         std::vector<Level> levels;
+        std::set<std::string> selected_paths;
+        std::uint64_t selection_call = 0;
+        Level selected_children;
 
         void invalidate() {
             snapshot = nullptr;
@@ -1209,6 +1213,9 @@ private:
             inclusive_ms.clear();
             path_levels.clear();
             levels.clear();
+            selected_paths.clear();
+            selection_call = 0;
+            selected_children = Level{};
             ++revision;
         }
     };
@@ -1249,6 +1256,9 @@ private:
         c.inclusive_ms.clear();
         c.path_levels.clear();
         c.levels.clear();
+        c.selected_paths.clear();
+        c.selection_call = 0;
+        c.selected_children = TimelineDisplayCache::Level{};
         c.max_level = 0;
         const double duration = eventDuration(root);
         std::unordered_map<std::string, bool> visible;
@@ -1294,6 +1304,42 @@ private:
         }
     }
 
+    // Build the selected-child view only on a selection or concrete call change.
+    void ensureTimelineChildren(const TimelineRecord & root,
+                                const std::set<std::string> & selected) {
+        auto & c = m_timeline_cache;
+        if (c.selection_call == root.event_id && c.selected_paths == selected)
+            return;
+        c.selection_call = root.event_id;
+        c.selected_paths = selected;
+        c.selected_children = TimelineDisplayCache::Level{};
+        ++c.revision;
+        auto & display = c.selected_children;
+        for (const auto & level : c.levels) {
+            for (const TimelineRecord * event : level.events) {
+                const auto parent = c.by_id.find(event->parent_event_id);
+                if (parent != c.by_id.end() && selected.count(parent->second->path))
+                    display.events.push_back(event);
+            }
+        }
+        std::sort(display.events.begin(), display.events.end(),
+                  [](const TimelineRecord * a, const TimelineRecord * b) {
+                      return a->start_ms == b->start_ms ? a->event_id < b->event_id
+                                                         : a->start_ms < b->start_ms;
+                  });
+        const double duration = eventDuration(root);
+        double covered = 0.0;
+        for (const TimelineRecord * event : display.events) {
+            const double from = std::max(0.0, event->start_ms - root.start_ms);
+            const double until = std::min(duration, event->end_ms - root.start_ms);
+            if (until <= from && event->kind != TimelineRecord::Kind::Value) continue;
+            display.active_ms += std::max(0.0, until - std::max(from, covered));
+            covered = std::max(covered, until);
+            display.min_ms = std::min(display.min_ms, from);
+            display.max_ms = std::max(display.max_ms, until);
+        }
+    }
+
     double treeDuration(const TimerStats & timer, bool concrete) const {
         if (!concrete) return timer.total_ms;
         auto found = m_timeline_cache.inclusive_ms.find(timer.path);
@@ -1307,7 +1353,10 @@ private:
         }
 
         ensureAnalysisPath(snapshot, m_timeline_root_path);
+        const std::string previous_root = m_timeline_root_path;
         drawTimerPathSelector("Root timer", snapshot, m_timeline_root_path);
+        if (previous_root != m_timeline_root_path)
+            selectTaskPath(m_timeline_root_path, m_timeline_selected_task_path, false);
         if (m_timeline_root_path.empty())
             return;
 
@@ -1329,33 +1378,22 @@ private:
 
         ensureTimelineCall(root);
         const auto & observed_levels = tc.path_levels;
-        const unsigned max_relative_level = tc.max_level;
-
         if (observed_levels.find(m_timeline_selected_task_path) == observed_levels.end())
             m_timeline_selected_task_path = root.path;
-
-        const int max_level = static_cast<int>(std::min<unsigned>(
-            max_relative_level, static_cast<unsigned>(std::numeric_limits<int>::max())));
-        int level = std::max(0, std::min(d_timeline_level.getValue(), max_level));
-        if (level != d_timeline_level.getValue())
-            d_timeline_level.setValue(level);
-        ImGui::SetNextItemWidth(220.0f);
-        if (ImGui::SliderInt("Nesting level", &level, 0, max_level))
-            d_timeline_level.setValue(level);
-        ImGui::SameLine();
-        ImGui::TextDisabled("(relative to the selected call; gaps are idle time)");
-
-        const auto & display = tc.levels[static_cast<std::size_t>(level)];
+        const auto parents = activeTaskSelection(snapshot, root.path,
+                                                 m_timeline_selected_task_path);
+        ensureTimelineChildren(root, parents);
+        const auto & display = tc.selected_children;
         const auto & level_events = display.events;
         const double active_ms = display.active_ms;
-        ImGui::Text("Level %d: %zu calls | %.4f ms active (%.1f%% of selected call)",
-                    level, level_events.size(), active_ms,
+        ImGui::Text("%zu parent(s) | %zu direct child calls | %.4f ms active (%.1f%% of call)",
+                    parents.size(), level_events.size(), active_ms,
                     root_duration > 0.0 ? 100.0 * active_ms / root_duration : 0.0);
+        ImGui::TextDisabled("Only direct children of selected tasks within this concrete call are shown.");
 
-        // Refit once for each new capture/call/level; preserve manual zoom
-        // and pan on subsequent GUI frames.
+        // Refit once for a new call or selection; preserve manual zoom afterwards.
         const std::string axis_key = std::to_string(tc.revision) + "/" +
-            std::to_string(root.event_id) + "/" + std::to_string(level);
+            std::to_string(root.event_id);
         const bool refit = m_timeline_axis_key != axis_key;
         if (refit) m_timeline_axis_key = axis_key;
         if (ImPlot::BeginPlot("Task activity###timeline", ImVec2(-1.0f, 170.0f),
@@ -1433,7 +1471,8 @@ private:
 
             if (hovered_event) {
                 if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
-                    m_timeline_selected_task_path = hovered_event->path;
+                    selectTaskPath(hovered_event->path, m_timeline_selected_task_path,
+                                   ImGui::GetIO().KeyCtrl);
                 ImGui::BeginTooltip();
                 ImGui::TextUnformatted(hovered_event->label.c_str());
                 ImGui::TextDisabled("%s", hovered_event->path.c_str());
@@ -1451,7 +1490,7 @@ private:
         }
 
         if (level_events.empty())
-            ImGui::TextDisabled("No active task at this level in the selected call.");
+            ImGui::TextDisabled("No direct child calls for selected tasks in this call.");
         else if (level_events.size() > m_timeline_draw_limit)
             ImGui::TextDisabled("Displaying at most %zu intervals; table includes all calls.",
                                 m_timeline_draw_limit);
@@ -1459,12 +1498,10 @@ private:
 
         ImGui::Separator();
         ImGui::TextUnformatted("Task hierarchy");
-        ImGui::TextDisabled("Select any task to show all tasks at its nesting level. Highlighted rows are displayed above.");
-        int tree_level = level;
+        ImGui::TextDisabled("Click: select | Ctrl-click: multi-select | Double-click: expand/collapse");
+        int tree_level = 0;
         drawTaskTree(snapshot, "TimelineTaskTree", root.path,
                      m_timeline_selected_task_path, tree_level, &observed_levels);
-        if (tree_level != level)
-            d_timeline_level.setValue(tree_level);
 
         if (m_timeline_selected_task_path != root.path &&
             observed_levels.count(m_timeline_selected_task_path) &&
@@ -1487,12 +1524,12 @@ private:
                     if (found) break;
                 }
                 m_timeline_root_path = m_timeline_selected_task_path;
-                d_timeline_level.setValue(0);
+                selectTaskPath(m_timeline_root_path, m_timeline_selected_task_path, false);
             }
         }
 
-        // Keep the readable table aligned with the selected level. The time
-        // order matches the plot, rather than silently mixing all depths.
+        // The readable table uses exactly the same selected child events as the
+        // plot, in time order, even when parents are at different depths.
         if (ImGui::BeginTable("TimelineEvents", 6,
                               ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
                                   ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable,
@@ -1513,8 +1550,9 @@ private:
                     ImGui::TableSetColumnIndex(0);
                     ImGui::PushID(event.event_id);
                     if (ImGui::Selectable(event.label.c_str(),
-                                          event.path == m_timeline_selected_task_path))
-                        m_timeline_selected_task_path = event.path;
+                                          parents.count(event.path) != 0))
+                        selectTaskPath(event.path, m_timeline_selected_task_path,
+                                       ImGui::GetIO().KeyCtrl);
                     showFullPathOnHover(event.path.c_str());
                     if (event.kind == TimelineRecord::Kind::Value) {
                         ImGui::SameLine();
@@ -1814,9 +1852,46 @@ private:
         }
     }
 
-    // Both visualizations use the same navigable hierarchy. The timeline passes
-    // concrete paths and relative depths from the selected call; the diagram
-    // uses the whole captured thread and absolute AdvancedTimer nesting levels.
+    // Plain click selects one task; Ctrl-click adds/removes a task.
+    // Keep one primary path for legacy consumers of d_selected_timer.
+    void selectTaskPath(const std::string & path, std::string & active, bool ctrl) {
+        if (ctrl) {
+            // Keep one selected task to avoid an empty, misleading diagram.
+            if (!m_selected_task_paths.count(path))
+                m_selected_task_paths.insert(path);
+            else if (m_selected_task_paths.size() > 1)
+                m_selected_task_paths.erase(path);
+        }
+        else {
+            m_selected_task_paths.clear();
+            m_selected_task_paths.insert(path);
+        }
+        const std::string primary = m_selected_task_paths.count(path)
+            ? path : *m_selected_task_paths.begin();
+        active = primary;
+        m_selected_row_path = primary;
+        m_distribution_root_path = primary;
+        m_timeline_selected_task_path = primary;
+        d_selected_timer.setValue(primary);
+    }
+
+    std::set<std::string> activeTaskSelection(const Snapshot & snapshot,
+                                              const std::string & scope,
+                                              const std::string & fallback) const {
+        std::set<std::string> result;
+        for (const std::string & path : m_selected_task_paths) {
+            if (pathInside(path, scope) && Timer::findTimer(snapshot, path))
+                result.insert(path);
+        }
+        if (result.empty()) {
+            const std::string path = pathInside(fallback, scope) ? fallback : scope;
+            if (!path.empty() && Timer::findTimer(snapshot, path))
+                result.insert(path);
+        }
+        return result;
+    }
+
+    // Both charts share the same hierarchy; the selection scopes plotted tasks.
     void drawTaskTree(const Snapshot & snapshot, const char * tree_id,
                       const std::string & root_path, std::string & selected_path,
                       int & displayed_level,
@@ -1831,6 +1906,7 @@ private:
             nodes.emplace(timer.path, &timer);
         }
 
+        const auto selected_tasks = activeTaskSelection(snapshot, root_path, selected_path);
         ImGui::PushID(tree_id);
         if (nodes.empty()) {
             ImGui::TextDisabled("No task hierarchy available in this capture.");
@@ -1868,12 +1944,11 @@ private:
             const bool has_children = children_it != children.end() &&
                                       !children_it->second.empty();
             const bool enabled = isPathVisible(timer->path);
-            const bool at_displayed_level = enabled && task_level == displayed_level;
-            const bool specifically_selected = selected_path == timer->path;
+            const bool specifically_selected = selected_tasks.count(timer->path) != 0;
             ImGui::PushID(timer->path.c_str());
-            ImGuiTreeNodeFlags flags =
-                ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
-            if (at_displayed_level)
+            ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow |
+                ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_SpanAvailWidth;
+            if (specifically_selected)
                 flags |= ImGuiTreeNodeFlags_Selected;
             if (!has_children)
                 flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
@@ -1902,10 +1977,8 @@ private:
             showFullPathOnHover(timer->path.c_str());
             if (ImGui::IsItemClicked(ImGuiMouseButton_Left) &&
                 !ImGui::IsItemToggledOpen()) {
-                selected_path = timer->path;
-                displayed_level = task_level;
-                m_selected_row_path = timer->path;
-                d_selected_timer.setValue(timer->path);
+                selectTaskPath(timer->path, selected_path, ImGui::GetIO().KeyCtrl);
+                displayed_level = task_level + 1;
             }
             if (expanded && has_children) {
                 for (const TimerStats * child : children_it->second)
@@ -1929,7 +2002,7 @@ private:
         std::uint64_t capture = 0;
         std::size_t count = 0;
         std::size_t visibility = 0;
-        unsigned level = 0;
+        std::set<std::string> parents;
         double total = 0.0;
         std::vector<const TimerStats *> timers;
         std::vector<std::string> strings;
@@ -1937,19 +2010,20 @@ private:
         std::vector<double> percentages;
     };
 
-    void ensurePieCache(const Snapshot & snapshot, unsigned level) {
+    void ensurePieCache(const Snapshot & snapshot,
+                        const std::set<std::string> & parents) {
         auto & c = m_pie_cache;
         if (c.snapshot == &snapshot && c.capture == snapshot.capture.index &&
             c.count == snapshot.timers.size() &&
-            c.visibility == m_visibility_revision && c.level == level) return;
+            c.visibility == m_visibility_revision && c.parents == parents) return;
         c = PieCache{};
         c.snapshot = &snapshot;
         c.capture = snapshot.capture.index;
         c.count = snapshot.timers.size();
         c.visibility = m_visibility_revision;
-        c.level = level;
+        c.parents = parents;
         for (const auto & timer : snapshot.timers) {
-            if (timer.level != level || !isPathVisible(timer.path)) continue;
+            if (!parents.count(timer.parent_path) || !isPathVisible(timer.path)) continue;
             c.timers.push_back(&timer);
             c.total += std::max(0.0, timer.total_ms);
         }
@@ -1971,13 +2045,16 @@ private:
 
     void drawDiagramWindow(const Snapshot & snapshot) {
         ensureAnalysisPath(snapshot, m_distribution_root_path);
-        ImGui::TextUnformatted("Selected task");
+        ImGui::TextUnformatted("Selected task(s)");
+        const std::string previous_root = m_distribution_root_path;
         drawTimerPathSelector("Task", snapshot, m_distribution_root_path);
+        if (previous_root != m_distribution_root_path)
+            selectTaskPath(m_distribution_root_path, m_distribution_root_path, false);
         if (!m_selected_row_path.empty()) {
             ImGui::SameLine();
             if (ImGui::SmallButton("Use table selection") &&
                 Timer::findTimer(snapshot, m_selected_row_path))
-                m_distribution_root_path = m_selected_row_path;
+                selectTaskPath(m_selected_row_path, m_distribution_root_path, false);
         }
 
         const TimerStats * selected = Timer::findTimer(snapshot, m_distribution_root_path);
@@ -1986,17 +2063,18 @@ private:
             return;
         }
 
-        const unsigned selected_level = selected->level;
-        ensurePieCache(snapshot, selected_level);
+        const auto parents = activeTaskSelection(snapshot, std::string(),
+                                                 m_distribution_root_path);
+        ensurePieCache(snapshot, parents);
         const auto & peers = m_pie_cache.timers;
         const double level_total_ms = m_pie_cache.total;
 
-        ImGui::Text("Level %u | %zu visible tasks | %.4f ms summed at this level",
-                    selected_level, peers.size(), level_total_ms);
-        ImGui::TextDisabled("Pie = time share among tasks at the selected nesting level; nested levels are not added together.");
+        ImGui::Text("%zu selected parent(s) | %zu visible direct children | %.4f ms total",
+                    parents.size(), peers.size(), level_total_ms);
+        ImGui::TextDisabled("Pie = time share of direct children of selected tasks (Ctrl-click for multiple parents).");
 
         if (level_total_ms > 0.0 &&
-            ImPlot::BeginPlot("Same-level task distribution", ImVec2(-1.0f, 340.0f),
+            ImPlot::BeginPlot("Selected children distribution", ImVec2(-1.0f, 340.0f),
                               ImPlotFlags_Equal)) {
             ImPlot::SetupLegend(ImPlotLocation_NorthEast, ImPlotLegendFlags_None);
             ImPlot::PlotPieChart(m_pie_cache.labels.data(), m_pie_cache.percentages.data(),
@@ -2005,13 +2083,13 @@ private:
             ImPlot::EndPlot();
         }
         else {
-            ImGui::TextDisabled("No measured time for visible tasks at this level.");
+            ImGui::TextDisabled("No measured direct children of selected task(s).");
         }
 
         ImGui::Separator();
         ImGui::TextUnformatted("Task hierarchy");
-        ImGui::TextDisabled("Select any task to display every task at the same level; highlighted rows match the diagram.");
-        int tree_level = static_cast<int>(selected_level);
+        ImGui::TextDisabled("Click: select | Ctrl-click: multi-select | Double-click: expand/collapse");
+        int tree_level = 0;
         drawTaskTree(snapshot, "DiagramTaskTree", std::string(),
                      m_distribution_root_path, tree_level);
 
@@ -2020,7 +2098,7 @@ private:
                                   ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY,
                               ImVec2(0.0f, 260.0f))) {
             ImGui::TableSetupColumn("Task", ImGuiTableColumnFlags_WidthStretch, 2.4f);
-            ImGui::TableSetupColumn("% level");
+            ImGui::TableSetupColumn("% selection");
             ImGui::TableSetupColumn("Total ms");
             ImGui::TableSetupColumn("Self ms");
             ImGui::TableSetupColumn("Calls");
@@ -2030,11 +2108,10 @@ private:
                 ImGui::PushID(peer->path.c_str());
                 ImGui::TableSetColumnIndex(0);
                 if (ImGui::Selectable(peer->label.c_str(),
-                                      peer->path == m_distribution_root_path,
+                                      parents.count(peer->path) != 0,
                                       ImGuiSelectableFlags_SpanAllColumns)) {
-                    m_distribution_root_path = peer->path;
-                    m_selected_row_path = peer->path;
-                    d_selected_timer.setValue(peer->path);
+                    selectTaskPath(peer->path, m_distribution_root_path,
+                                   ImGui::GetIO().KeyCtrl);
                 }
                 showFullPathOnHover(peer->path.c_str());
                 ImGui::TableSetColumnIndex(1);
@@ -2422,6 +2499,7 @@ private:
     std::map<std::string, bool> m_branch_expanded;
     std::map<std::string, bool> m_visibility_overrides;
     std::string m_selected_row_path;
+    std::set<std::string> m_selected_task_paths;
 
     std::string m_action_status;
 
