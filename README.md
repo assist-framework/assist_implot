@@ -1,11 +1,9 @@
 # Assist ImPlot
 
-Assist ImPlot exposes plotting tools for live scientific data in ASSIST graphical applications. It is suited to time series, measurements and intermediate values that need to be inspected while a workflow is running.
+Assist ImPlot displays live measurements and intermediate scientific values without coupling their producers to a particular plot.
 
-Plotting components consume normal typed ASSIST data, so producers remain independent of the display. A workflow can replace, add or remove a plot without changing its acquisition or simulation components.
+## Modules
 
-This package builds on Assist ImGui and the upstream ImPlot library.
+- **`assist_implot`** provides plotting components built on ImGui and the upstream ImPlot library.
 
-## License
-
-ASSIST-owned integration code is distributed under the MIT License. ImPlot retains its own licence.
+Plots consume ordinary typed ASSIST data and can therefore be added or replaced independently of acquisition and simulation components.
