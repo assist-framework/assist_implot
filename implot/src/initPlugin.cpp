@@ -2,11 +2,11 @@
 
 namespace implot {
 
-static void initPlugin(void) __attribute__((constructor));
-static void initPlugin(void) {
+static const bool initPluginAtLoad = []() {
 //    ImPlotContext * m_context;
 //    m_context =
     ImPlot::CreateContext();
-}
+    return true;
+}();
 
 }
