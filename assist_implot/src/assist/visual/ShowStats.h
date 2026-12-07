@@ -80,7 +80,7 @@ public:
         , d_show_previous(_init(false, "show_previous", "Legacy previous-capture setting"))
         , d_min_level(_init(0, "min_level", "Minimum timer nesting level displayed"))
         , d_max_level(_init(12, "max_level", "Maximum timer nesting level displayed"))
-        , d_timeline_level(_init(0, "timeline_level", "Nesting level shown in the timeline relative to selected call"))
+        , d_timeline_level(_init(1, "timeline_level", "Nesting level shown in the timeline relative to selected call"))
         , d_selected_timer(_init(std::string(), "selected_timer", "Selected timer path"))
         , d_export_file(_init(std::string("assist_stats.md"), "export_file", "Markdown profiler lab notebook"))
         , d_scope_subtree(_init(false, "scope_subtree", "Measure only one timer subtree"))
@@ -106,6 +106,7 @@ public:
             m_selected_row_path.clear();
             m_selected_task_paths.clear();
             m_distribution_root_path.clear();
+            m_diagram_parent_path.clear();
             m_frame_root_path.clear();
             m_frame_parent_path.clear();
             m_timeline_root_path.clear();
@@ -268,6 +269,7 @@ private:
                     m_selected_row_path.clear();
             m_selected_task_paths.clear();
                     m_distribution_root_path.clear();
+                    m_diagram_parent_path.clear();
                     m_frame_root_path.clear();
                     m_frame_parent_path.clear();
                     m_timeline_root_path.clear();
@@ -457,9 +459,7 @@ private:
             m_frame_parent_path = m_frame_root_path;
 
         if (m_timeline_root_path.empty())
-            m_timeline_root_path = m_frame_root_path.empty()
-                                       ? defaultAnalysisPath(snapshot)
-                                       : m_frame_root_path;
+            m_timeline_root_path = "__capture__";
     }
 
     void drawActionToolbar(const Snapshot & snapshot) {
@@ -582,6 +582,32 @@ private:
         ImGui::TextUnformatted(path);
         ImGui::PopTextWrapPos();
         ImGui::EndTooltip();
+    }
+
+    // Shared navigation for aggregate views: the visible level is always a
+    // parent timer, and every ancestor can be revisited with one click.
+    static void drawTimerBreadcrumb(const Snapshot& snapshot,
+                                    const std::string& root_path,
+                                    std::string& current_path) {
+        std::vector<const TimerStats*> chain;
+        const TimerStats* timer = Timer::findTimer(snapshot, current_path);
+        while (timer) {
+            chain.push_back(timer);
+            if (timer->path == root_path) break;
+            timer = Timer::findTimer(snapshot, timer->parent_path);
+        }
+        std::reverse(chain.begin(), chain.end());
+        ImGui::PushID(&current_path);
+        if (ImGui::SmallButton(root_path.empty() ? "Capture" : "Frames"))
+            current_path = root_path;
+        for (const TimerStats* entry : chain) {
+            ImGui::SameLine(); ImGui::TextDisabled("/"); ImGui::SameLine();
+            ImGui::PushID(entry->path.c_str());
+            if (ImGui::SmallButton(entry->label.c_str())) current_path = entry->path;
+            showFullPathOnHover(entry->path.c_str());
+            ImGui::PopID();
+        }
+        ImGui::PopID();
     }
 
     void drawMainTimerTable(const Snapshot & snapshot) {
@@ -1000,6 +1026,7 @@ private:
         ensureAnalysisPath(snapshot, m_frame_root_path);
 
         ImGui::TextUnformatted("Frame definition");
+        ImGui::TextDisabled("A frame is one concrete call of the chosen root timer; the X axis compares successive calls, not rendered images.");
         if (drawObservedTimerSelector("Frame root", &snapshot, m_frame_root_path, 430.0f)) {
             m_frame_parent_path = m_frame_root_path;
             m_inspect_call = 1;
@@ -1046,6 +1073,7 @@ private:
         ImGui::TextUnformatted("Breakdown inside each frame");
         drawSubtreeTimerSelector("Parent", snapshot, m_frame_root_path,
                                  m_frame_parent_path, 430.0f);
+        drawTimerBreadcrumb(snapshot, m_frame_root_path, m_frame_parent_path);
 
         const TimerStats * parent = Timer::findTimer(snapshot, m_frame_parent_path);
         if (!parent)
@@ -1131,10 +1159,11 @@ private:
                 const bool is_parent = timer->path == parent->path;
                 if (!is_parent)
                     ImGui::Indent(12.0f);
-                if (ImGui::Selectable(timer->label.c_str(), false,
-                                      ImGuiSelectableFlags_SpanAllColumns)) {
-                    // Clicking a direct child makes it the new parent and drills
-                    // down one level, exactly like the Diagram tab.
+                ImGui::Selectable(timer->label.c_str(), false,
+                                  ImGuiSelectableFlags_SpanAllColumns);
+                if (!is_parent && ImGui::IsItemHovered() &&
+                    ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                    // Enter the whole child level on a deliberate double-click.
                     m_frame_parent_path = timer->path;
                 }
                 showFullPathOnHover(timer->path.c_str());
@@ -1268,8 +1297,9 @@ private:
         while (!pending.empty() && count++ < c.count + 1) {
             const TimelineRecord * e = pending.back();
             pending.pop_back();
-            if (e->level < root.level) continue;
-            const unsigned level = e->level - root.level;
+            if (e->event_id != 0 && e->level < root.level) continue;
+            const unsigned level = e->event_id == 0 ? 0
+                : e->level - root.level + (root.event_id == 0 ? 1u : 0u);
             c.max_level = std::max(c.max_level, level);
             c.inclusive_ms[e->path] += eventDuration(*e);
             auto it = visible.find(e->path);
@@ -1352,48 +1382,125 @@ private:
             return;
         }
 
-        ensureAnalysisPath(snapshot, m_timeline_root_path);
-        const std::string previous_root = m_timeline_root_path;
-        drawTimerPathSelector("Root timer", snapshot, m_timeline_root_path);
-        if (previous_root != m_timeline_root_path)
-            selectTaskPath(m_timeline_root_path, m_timeline_selected_task_path, false);
-        if (m_timeline_root_path.empty())
-            return;
+        const bool whole_capture = m_timeline_root_path == "__capture__";
+        if (ImGui::SmallButton("Whole capture")) {
+            m_timeline_root_path = "__capture__";
+            m_inspect_call = 1;
+            d_timeline_level.setValue(1);
+        }
+        ImGui::SameLine();
+        std::string chosen_root = whole_capture ? defaultAnalysisPath(snapshot)
+                                                : m_timeline_root_path;
+        const bool chose_timer = drawTimerPathSelector("Inspect timer", snapshot, chosen_root);
+        if (chose_timer) {
+            m_timeline_root_path = chosen_root;
+            m_inspect_call = 1;
+            d_timeline_level.setValue(1);
+        }
 
         ensureTimelineIndex(snapshot);
         auto & tc = m_timeline_cache;
-        const auto calls_it = tc.calls.find(m_timeline_root_path);
-        if (calls_it == tc.calls.end() || calls_it->second.empty()) {
-            ImGui::TextDisabled("No concrete call of this timer was retained.");
-            return;
+        const TimelineRecord * root_ptr = nullptr;
+        std::size_t call_count = 1;
+        if (m_timeline_root_path == "__capture__") {
+            m_capture_root = TimelineRecord{};
+            m_capture_root.label = "Whole capture";
+            m_capture_root.path = "__capture__";
+            m_capture_root.end_ms = snapshot.capture.wall_ms;
+            for (const auto& event : snapshot.timeline)
+                m_capture_root.end_ms = std::max(m_capture_root.end_ms, event.end_ms);
+            root_ptr = &m_capture_root;
+            m_inspect_call = 1;
+        } else {
+            const auto calls_it = tc.calls.find(m_timeline_root_path);
+            if (calls_it == tc.calls.end() || calls_it->second.empty()) {
+                ImGui::TextDisabled("No concrete call of this timer was retained.");
+                return;
+            }
+            call_count = calls_it->second.size();
+            drawCallSelector(call_count);
+            root_ptr = calls_it->second[static_cast<std::size_t>(m_inspect_call - 1)];
         }
-        const auto & calls = calls_it->second;
-        drawCallSelector(calls.size());
-        const TimelineRecord & root = *calls[static_cast<std::size_t>(m_inspect_call - 1)];
+        const TimelineRecord & root = *root_ptr;
         const double root_duration = eventDuration(root);
 
+        // Concrete-call breadcrumbs preserve the exact call number at every
+        // ancestor, unlike a timer-path-only navigation control.
+        std::vector<const TimelineRecord*> call_chain;
+        if (root.event_id != 0) {
+            const TimelineRecord* ancestor = &root;
+            while (ancestor) {
+                call_chain.push_back(ancestor);
+                const auto found = tc.by_id.find(ancestor->parent_event_id);
+                ancestor = found == tc.by_id.end() ? nullptr : found->second;
+            }
+            std::reverse(call_chain.begin(), call_chain.end());
+        }
+        ImGui::PushID("timeline_breadcrumb");
+        if (ImGui::SmallButton("Capture")) {
+            m_timeline_root_path = "__capture__";
+            m_inspect_call = 1;
+            d_timeline_level.setValue(1);
+        }
+        for (const TimelineRecord* ancestor : call_chain) {
+            ImGui::SameLine(); ImGui::TextDisabled("/"); ImGui::SameLine();
+            ImGui::PushID(ancestor->event_id);
+            if (ImGui::SmallButton(ancestor->label.c_str())) {
+                const auto calls = tc.calls.find(ancestor->path);
+                if (calls != tc.calls.end()) {
+                    for (std::size_t i = 0; i < calls->second.size(); ++i)
+                        if (calls->second[i]->event_id == ancestor->event_id) {
+                            m_timeline_root_path = ancestor->path;
+                            m_inspect_call = static_cast<int>(i + 1);
+                            d_timeline_level.setValue(1);
+                            break;
+                        }
+                }
+            }
+            showFullPathOnHover(ancestor->path.c_str());
+            ImGui::PopID();
+        }
+        ImGui::PopID();
+
         ImGui::Text("%s | call %d/%zu | %.4f ms | capture t=[%.3f, %.3f] ms",
-                    root.path.c_str(), m_inspect_call, calls.size(), root_duration,
+                    root.path.c_str(), m_inspect_call, call_count, root_duration,
                     root.start_ms, root.end_ms);
 
         ensureTimelineCall(root);
-        const auto & observed_levels = tc.path_levels;
-        if (observed_levels.find(m_timeline_selected_task_path) == observed_levels.end())
-            m_timeline_selected_task_path = root.path;
-        const auto parents = activeTaskSelection(snapshot, root.path,
-                                                 m_timeline_selected_task_path);
-        ensureTimelineChildren(root, parents);
-        const auto & display = tc.selected_children;
+        const int max_level = static_cast<int>(tc.levels.size()) - 1;
+        const int level = std::clamp(d_timeline_level.getValue(), 0, max_level);
+        if (level != d_timeline_level.getValue()) d_timeline_level.setValue(level);
+        if (level > 0 && ImGui::SmallButton("Shallower"))
+            d_timeline_level.setValue(level - 1);
+        ImGui::SameLine();
+        ImGui::Text("Level %d / %d", level, max_level);
+        ImGui::SameLine();
+        if (level < max_level && ImGui::SmallButton("Deeper"))
+            d_timeline_level.setValue(level + 1);
+        const auto & display = tc.levels[static_cast<std::size_t>(level)];
         const auto & level_events = display.events;
         const double active_ms = display.active_ms;
-        ImGui::Text("%zu parent(s) | %zu direct child calls | %.4f ms active (%.1f%% of call)",
-                    parents.size(), level_events.size(), active_ms,
+        ImGui::Text("%zu calls at this level | %.4f ms active (%.1f%% of call)",
+                    level_events.size(), active_ms,
                     root_duration > 0.0 ? 100.0 * active_ms / root_duration : 0.0);
-        ImGui::TextDisabled("Only direct children of selected tasks within this concrete call are shown.");
+        ImGui::TextDisabled("Every task at this level is shown; double-click a bar or row to inspect that call.");
+
+        std::string next_root;
+        int next_call = 1;
+        auto inspect_event = [&](const TimelineRecord & event) {
+            const auto matching = tc.calls.find(event.path);
+            if (matching == tc.calls.end()) return;
+            for (std::size_t i = 0; i < matching->second.size(); ++i)
+                if (matching->second[i]->event_id == event.event_id) {
+                    next_root = event.path;
+                    next_call = static_cast<int>(i + 1);
+                    break;
+                }
+        };
 
         // Refit once for a new call or selection; preserve manual zoom afterwards.
         const std::string axis_key = std::to_string(tc.revision) + "/" +
-            std::to_string(root.event_id);
+            std::to_string(root.event_id) + "/" + std::to_string(level);
         const bool refit = m_timeline_axis_key != axis_key;
         if (refit) m_timeline_axis_key = axis_key;
         if (ImPlot::BeginPlot("Task activity###timeline", ImVec2(-1.0f, 170.0f),
@@ -1455,10 +1562,6 @@ private:
                 draw_list->AddRectFilled(top_left, bottom_right,
                     color == tc.colors.end() ? timelineTaskColor(event->path) : color->second,
                     2.0f);
-                if (event->path == m_timeline_selected_task_path)
-                    draw_list->AddRect(top_left, bottom_right,
-                                       ImGui::GetColorU32(ImGuiCol_Text), 2.0f, 0, 2.0f);
-
                 if (plot_hovered && mouse.x >= top_left.x && mouse.x <= bottom_right.x &&
                     mouse.y >= top_left.y && mouse.y <= bottom_right.y) {
                     hovered_event = event;
@@ -1470,9 +1573,8 @@ private:
             ImPlot::PopPlotClipRect();
 
             if (hovered_event) {
-                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
-                    selectTaskPath(hovered_event->path, m_timeline_selected_task_path,
-                                   ImGui::GetIO().KeyCtrl);
+                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                    inspect_event(*hovered_event);
                 ImGui::BeginTooltip();
                 ImGui::TextUnformatted(hovered_event->label.c_str());
                 ImGui::TextDisabled("%s", hovered_event->path.c_str());
@@ -1490,46 +1592,14 @@ private:
         }
 
         if (level_events.empty())
-            ImGui::TextDisabled("No direct child calls for selected tasks in this call.");
+            ImGui::TextDisabled("No calls at this level in this captured root call.");
         else if (level_events.size() > m_timeline_draw_limit)
             ImGui::TextDisabled("Displaying at most %zu intervals; table includes all calls.",
                                 m_timeline_draw_limit);
         ImGui::TextDisabled("Bars show timers; narrow markers show timestamped valSet samples. Empty spans are idle.");
 
-        ImGui::Separator();
-        ImGui::TextUnformatted("Task hierarchy");
-        ImGui::TextDisabled("Click: select | Ctrl-click: multi-select | Double-click: expand/collapse");
-        int tree_level = 0;
-        drawTaskTree(snapshot, "TimelineTaskTree", root.path,
-                     m_timeline_selected_task_path, tree_level, &observed_levels);
-
-        if (m_timeline_selected_task_path != root.path &&
-            observed_levels.count(m_timeline_selected_task_path) &&
-            ImGui::SmallButton("Inspect selected subtree")) {
-            const auto selected_calls = tc.calls.find(m_timeline_selected_task_path);
-            if (selected_calls != tc.calls.end()) {
-                bool found = false;
-                for (const auto & current_level : tc.levels) {
-                    for (const TimelineRecord * e : current_level.events) {
-                        if (e->path != m_timeline_selected_task_path) continue;
-                        for (std::size_t i = 0; i < selected_calls->second.size(); ++i) {
-                            if (selected_calls->second[i]->event_id == e->event_id) {
-                                m_inspect_call = static_cast<int>(i + 1);
-                                found = true;
-                                break;
-                            }
-                        }
-                        if (found) break;
-                    }
-                    if (found) break;
-                }
-                m_timeline_root_path = m_timeline_selected_task_path;
-                selectTaskPath(m_timeline_root_path, m_timeline_selected_task_path, false);
-            }
-        }
-
-        // The readable table uses exactly the same selected child events as the
-        // plot, in time order, even when parents are at different depths.
+        // The readable table uses exactly the same current-level events as the
+        // plot, in time order.
         if (ImGui::BeginTable("TimelineEvents", 6,
                               ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
                                   ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable,
@@ -1549,10 +1619,9 @@ private:
                     ImGui::TableNextRow();
                     ImGui::TableSetColumnIndex(0);
                     ImGui::PushID(event.event_id);
-                    if (ImGui::Selectable(event.label.c_str(),
-                                          parents.count(event.path) != 0))
-                        selectTaskPath(event.path, m_timeline_selected_task_path,
-                                       ImGui::GetIO().KeyCtrl);
+                    ImGui::Selectable(event.label.c_str());
+                    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                        inspect_event(event);
                     showFullPathOnHover(event.path.c_str());
                     if (event.kind == TimelineRecord::Kind::Value) {
                         ImGui::SameLine();
@@ -1576,6 +1645,11 @@ private:
                 }
             }
             ImGui::EndTable();
+        }
+        if (!next_root.empty()) {
+            m_timeline_root_path = next_root;
+            m_inspect_call = next_call;
+            d_timeline_level.setValue(1);
         }
     }
 
@@ -2044,54 +2118,59 @@ private:
     }
 
     void drawDiagramWindow(const Snapshot & snapshot) {
-        ensureAnalysisPath(snapshot, m_distribution_root_path);
-        ImGui::TextUnformatted("Selected task(s)");
-        const std::string previous_root = m_distribution_root_path;
-        drawTimerPathSelector("Task", snapshot, m_distribution_root_path);
-        if (previous_root != m_distribution_root_path)
-            selectTaskPath(m_distribution_root_path, m_distribution_root_path, false);
-        if (!m_selected_row_path.empty()) {
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Use table selection") &&
-                Timer::findTimer(snapshot, m_selected_row_path))
-                selectTaskPath(m_selected_row_path, m_distribution_root_path, false);
-        }
+        const TimerStats * selected = m_diagram_parent_path.empty() ? nullptr
+            : Timer::findTimer(snapshot, m_diagram_parent_path);
+        if (!m_diagram_parent_path.empty() && !selected)
+            m_diagram_parent_path.clear();
+        drawTimerBreadcrumb(snapshot, "", m_diagram_parent_path);
+        ImGui::Text("Current level: %s", m_diagram_parent_path.empty()
+            ? "Top-level tasks" : m_diagram_parent_path.c_str());
 
-        const TimerStats * selected = Timer::findTimer(snapshot, m_distribution_root_path);
-        if (!selected) {
-            ImGui::TextDisabled("No task selected.");
-            return;
-        }
-
-        const auto parents = activeTaskSelection(snapshot, std::string(),
-                                                 m_distribution_root_path);
+        // A level is defined by a parent, not by an arbitrary selection of
+        // tasks. The empty parent denotes every top-level timer in the capture.
+        const std::set<std::string> parents{m_diagram_parent_path};
         ensurePieCache(snapshot, parents);
         const auto & peers = m_pie_cache.timers;
         const double level_total_ms = m_pie_cache.total;
 
-        ImGui::Text("%zu selected parent(s) | %zu visible direct children | %.4f ms total",
-                    parents.size(), peers.size(), level_total_ms);
-        ImGui::TextDisabled("Pie = time share of direct children of selected tasks (Ctrl-click for multiple parents).");
+        ImGui::Text("%zu tasks at this level | %.4f ms total", peers.size(), level_total_ms);
+        ImGui::TextDisabled("Diagram and table show the whole current level. Double-click a task to inspect its children.");
 
         if (level_total_ms > 0.0 &&
-            ImPlot::BeginPlot("Selected children distribution", ImVec2(-1.0f, 340.0f),
+            ImPlot::BeginPlot("Current level distribution", ImVec2(-1.0f, 340.0f),
                               ImPlotFlags_Equal)) {
             ImPlot::SetupLegend(ImPlotLocation_NorthEast, ImPlotLegendFlags_None);
             ImPlot::PlotPieChart(m_pie_cache.labels.data(), m_pie_cache.percentages.data(),
                                  static_cast<int>(m_pie_cache.percentages.size()),
                                  0.5, 0.5, 0.44, "%.1f%%", 90.0);
+            if (ImPlot::IsPlotHovered()) {
+                const ImPlotPoint mouse = ImPlot::GetPlotMousePos();
+                const double dx = mouse.x - 0.5, dy = mouse.y - 0.5;
+                if (dx * dx + dy * dy <= 0.44 * 0.44) {
+                    constexpr double tau = 6.28318530717958647692;
+                    double angle = std::fmod(std::atan2(dy, dx) - tau / 4.0 + tau, tau);
+                    if (angle < 0.0) angle += tau;
+                    double end = 0.0;
+                    for (std::size_t i = 0; i < peers.size(); ++i) {
+                        end += tau * m_pie_cache.percentages[i] / 100.0;
+                        if (angle > end) continue;
+                        const TimerStats* hovered = peers[i];
+                        ImGui::BeginTooltip();
+                        ImGui::TextUnformatted(hovered->path.c_str());
+                        ImGui::Text("%.4f ms (%.1f%% of this level)", hovered->total_ms,
+                                    m_pie_cache.percentages[i]);
+                        ImGui::EndTooltip();
+                        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                            m_diagram_parent_path = hovered->path;
+                        break;
+                    }
+                }
+            }
             ImPlot::EndPlot();
         }
         else {
-            ImGui::TextDisabled("No measured direct children of selected task(s).");
+            ImGui::TextDisabled("No measured tasks at this level.");
         }
-
-        ImGui::Separator();
-        ImGui::TextUnformatted("Task hierarchy");
-        ImGui::TextDisabled("Click: select | Ctrl-click: multi-select | Double-click: expand/collapse");
-        int tree_level = 0;
-        drawTaskTree(snapshot, "DiagramTaskTree", std::string(),
-                     m_distribution_root_path, tree_level);
 
         if (ImGui::BeginTable("DiagramLevelTasks", 5,
                               ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
@@ -2107,12 +2186,10 @@ private:
                 ImGui::TableNextRow();
                 ImGui::PushID(peer->path.c_str());
                 ImGui::TableSetColumnIndex(0);
-                if (ImGui::Selectable(peer->label.c_str(),
-                                      parents.count(peer->path) != 0,
-                                      ImGuiSelectableFlags_SpanAllColumns)) {
-                    selectTaskPath(peer->path, m_distribution_root_path,
-                                   ImGui::GetIO().KeyCtrl);
-                }
+                ImGui::Selectable(peer->label.c_str(), false,
+                                  ImGuiSelectableFlags_SpanAllColumns);
+                if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                    m_diagram_parent_path = peer->path;
                 showFullPathOnHover(peer->path.c_str());
                 ImGui::TableSetColumnIndex(1);
                 ImGui::Text("%.2f", level_total_ms > 0.0
@@ -2367,23 +2444,27 @@ private:
         return changed;
     }
 
-    static void drawTimerPathSelector(const char * label,
+    static bool drawTimerPathSelector(const char * label,
                                       const Snapshot & snapshot,
                                       std::string & path) {
         const TimerStats * selected = Timer::findTimer(snapshot, path);
         const char * preview = selected ? selected->path.c_str() : "<timer>";
+        bool changed = false;
         ImGui::SetNextItemWidth(360.0f);
         if (ImGui::BeginCombo(label, preview)) {
             for (const auto & timer : snapshot.timers) {
                 const bool is_selected = timer.path == path;
-                if (ImGui::Selectable(timer.path.c_str(), is_selected))
+                if (ImGui::Selectable(timer.path.c_str(), is_selected)) {
                     path = timer.path;
+                    changed = true;
+                }
                 showFullPathOnHover(timer.path.c_str());
                 if (is_selected)
                     ImGui::SetItemDefaultFocus();
             }
             ImGui::EndCombo();
         }
+        return changed;
     }
 
     void drawDistributionBreadcrumb(const Snapshot & snapshot, const TimerStats & current) {
@@ -2488,6 +2569,7 @@ private:
     bool m_show_advanced = false;
 
     std::string m_distribution_root_path;
+    std::string m_diagram_parent_path;
     std::string m_frame_root_path;
     std::string m_frame_parent_path;
     std::string m_timeline_root_path;
@@ -2509,6 +2591,7 @@ private:
 
     FramePlotCache m_frame_cache;
     TimelineDisplayCache m_timeline_cache;
+    TimelineRecord m_capture_root;
     PieCache m_pie_cache;
     std::size_t m_visibility_revision = 0;
     std::string m_timeline_axis_key;
