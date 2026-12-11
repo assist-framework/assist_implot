@@ -68,6 +68,7 @@ public:
     Params<std::string> d_trigger_timer;
     Params<unsigned> d_trigger_calls;
     Params<std::string> d_run_label;
+    Params<int> d_recording_depth;
 
     ShowStats()
         : d_filer(_init("filer", "Legacy display filter"))
@@ -88,7 +89,8 @@ public:
         , d_window_calls(_init(false, "window_calls", "End captures after N trigger calls"))
         , d_trigger_timer(_init(std::string("Sofa"), "trigger_timer", "Timer label/path used as capture boundary"))
         , d_trigger_calls(_init(100u, "trigger_calls", "Calls per capture"))
-        , d_run_label(_init(std::string(), "run_label", "Human-readable run label")) {
+        , d_run_label(_init(std::string(), "run_label", "Human-readable run label"))
+        , d_recording_depth(_init(-1, "recording_depth", "Maximum recorded nesting depth; -1 records all")) {
         m_selected_id = std::thread::id{};
         m_timer_filter[0] = '\0';
         m_value_filter[0] = '\0';
@@ -300,6 +302,7 @@ private:
         d_trigger_timer.setValue(cfg.trigger_timer);
         d_trigger_calls.setValue(static_cast<unsigned>(cfg.trigger_calls));
         d_run_label.setValue(cfg.run_label);
+        d_recording_depth.setValue(cfg.max_recording_depth);
     }
 
     void persistEditorParams() {
@@ -312,6 +315,7 @@ private:
         d_trigger_timer.setValue(m_editor.trigger_timer);
         d_trigger_calls.setValue(static_cast<unsigned>(m_editor.trigger_calls));
         d_run_label.setValue(m_editor.run_label);
+        d_recording_depth.setValue(m_editor.max_recording_depth);
     }
 
     void drawCaptureConfiguration(const Timer::ThreadInfo & /*info*/,
@@ -1817,6 +1821,14 @@ private:
             if (inputString("Scope timer", m_editor.scope_timer, 340.0f))
                 m_editor_dirty = true;
         }
+
+        int recording_depth = m_editor.max_recording_depth;
+        ImGui::SetNextItemWidth(100.0f);
+        if (ImGui::InputInt("Max recorded depth (-1: all, 0: root)", &recording_depth)) {
+            m_editor.max_recording_depth = std::max(-1, recording_depth);
+            m_editor_dirty = true;
+        }
+        ImGui::TextDisabled("Deeper Assist timers are skipped; SOFA's internal profiler is independent.");
 
         if (inputString("Run note (optional)", m_editor.run_label, 360.0f))
             m_editor_dirty = true;
