@@ -1,4 +1,5 @@
 #pragma once
+#include <string_view>
 
 #include <algorithm>
 #include <cmath>
@@ -27,7 +28,7 @@
 namespace assist::visual {
 
 /**
- * Scientific front-end for AdvancedTimer (single-window tabbed profiler).
+ * Independent, splittable view of immutable AdvancedTimer captures.
  *
  * This GUI never defines profiler boundaries itself. It configures the core,
  * reads immutable snapshots and visualizes them. This makes GUI rendering,
@@ -43,6 +44,13 @@ public:
     using ValueStats = Timer::ValueStats;
     using TimelineRecord = Timer::TimelineRecord;
     using CaptureConfig = Timer::CaptureConfig;
+
+    Params<std::string> d_view;
+    Params<bool> d_show_summary;
+
+    const char* description() const override {
+        return "Independent profiler view: Configuration, Table, Diagram, Frames, Timeline or Values. Create several GUIs and split them to compare views.";
+    }
 
     // Historical parameters are retained where practical so existing scenes do
     // not lose their serialized settings. d_filer / d_draw_graph /
@@ -71,7 +79,9 @@ public:
     Params<int> d_recording_depth;
 
     ShowStats()
-        : d_filer(_init("filer", "Legacy display filter"))
+        : d_view(_init(std::string("Table"), "view", "Profiler panel displayed by this GUI"))
+        , d_show_summary(_init(false, "show_summary", "Show capture summary above this view"))
+        , d_filer(_init("filer", "Legacy display filter"))
         , d_ellapsed(_init(1000.0, "ellapsed", "Duration capture window in milliseconds"))
         , d_history_capacity(_init(120u, "history_size", "Completed profiler captures retained"))
         , d_autofit(_init(true, "autofit", "Automatically fit profiler plots"))
@@ -121,6 +131,7 @@ public:
             m_pie_cache = PieCache{};
         }
         ImGui::PushID(this);
+        drawViewSelector(true);
         ImGui::TextDisabled("Archived AdvancedTimer snapshot — read-only; no simulation running");
         if(ImGui::SmallButton("Copy capture as Markdown")) {
             const std::string report=Timer::snapshotToMarkdown(snapshot);
@@ -133,14 +144,16 @@ public:
                     m_selected_row_path=hottest->path;
         }
         initializeAnalysisDefaults(snapshot);
-        drawSummary(snapshot);
-        drawMainTabs(snapshot);
+        if (d_show_summary.getValue()) drawSummary(snapshot);
+        drawSelectedView(snapshot);
         drawAuxiliaryWindows(&snapshot);
         ImGui::PopID();
     }
 
     void draw(MainWindow *) override {
-        drawGlobalToolbar();
+        drawViewSelector(false);
+        const bool configuration = d_view.getValue() == "Configuration";
+        if (configuration) drawGlobalToolbar();
 
         const std::vector<Timer::ThreadInfo> threads = Timer::getThreadInfos();
         if (threads.empty()) {
@@ -159,15 +172,22 @@ public:
             return;
         }
 
-        if (!m_editor_valid)
+        // Another stats GUI may have changed the shared recorder settings.
+        if (!m_editor_valid || !m_editor_dirty)
             loadEditor(info->config);
 
         // The last completed snapshot is also used to populate timer selectors.
         // Capture controls therefore never require the user to type a timer name.
         const SnapshotPtr snapshot = Timer::getLatestSnapshot(m_selected_id);
 
-        drawCaptureConfiguration(*info, snapshot.get());
-        drawCaptureStatus(*info);
+        if (configuration) {
+            ImGui::TextWrapped("Capture settings are shared by all views of this thread. View selection and filters belong to this GUI only.");
+            drawCaptureConfiguration(*info, snapshot.get());
+            drawCaptureStatus(*info);
+            drawAdvancedCaptureWindow();
+            drawAuxiliaryWindows(snapshot.get());
+            return;
+        }
 
         if (!snapshot) {
             ImGui::Separator();
@@ -191,9 +211,12 @@ public:
         initializeAnalysisDefaults(*snapshot);
 
         // Show one completed capture using the same views as archived snapshots.
-        drawSummary(*snapshot);
-        drawActionToolbar(*snapshot);
-        drawMainTabs(*snapshot);
+        if (d_show_summary.getValue()) drawSummary(*snapshot);
+        if (ImGui::BeginPopup("StatsActions")) {
+            drawActionToolbar(*snapshot);
+            ImGui::EndPopup();
+        }
+        drawSelectedView(*snapshot);
         handleCopyShortcut(*snapshot);
         drawAuxiliaryWindows(snapshot.get());
     }
@@ -255,12 +278,10 @@ private:
         // Most ASSIST scenes only profile one instrumented thread. In that case a
         // combo box is pure noise: show the name as information, not as a setting.
         if (threads.size() == 1) {
-            ImGui::SameLine();
             ImGui::TextDisabled("Thread: %s", selected->name.c_str());
             return true;
         }
 
-        ImGui::SameLine();
         ImGui::SetNextItemWidth(220.0f);
         if (ImGui::BeginCombo("Thread", selected->name.c_str())) {
             for (const auto & thread : threads) {
@@ -380,10 +401,6 @@ private:
             m_action_status = "Capture restarted";
         }
 
-        ImGui::SameLine();
-        if (ImGui::Button("Advanced..."))
-            m_show_advanced = true;
-
         // Visible settings are always active.
         if (m_editor_dirty) {
             Timer::configureCapture(m_selected_id, m_editor, true);
@@ -492,37 +509,40 @@ private:
         }
     }
 
-    void drawMainTabs(const Snapshot & snapshot) {
+    void drawViewSelector(bool archived) {
+        ImGui::SetNextItemWidth(std::min(190.0f, ImGui::GetContentRegionAvail().x));
+        if (ImGui::BeginCombo("View", d_view.getValue().c_str())) {
+            for (const char* view : {"Configuration", "Table", "Diagram", "Frames",
+                                     "Timeline", "Values", "Breakdown", "Filters"}) {
+                if (archived && std::string_view(view) == "Configuration") continue;
+                const bool selected = d_view.getValue() == view;
+                if (ImGui::Selectable(view, selected)) d_view.setValue(view);
+                if (selected) ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+        if (d_view.getValue() != "Configuration") {
+            ImGui::SameLine();
+            bool summary = d_show_summary.getValue();
+            if (ImGui::Checkbox("Summary", &summary)) d_show_summary.setValue(summary);
+            if (!archived) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Actions")) ImGui::OpenPopup("StatsActions");
+            }
+        }
+    }
+
+    void drawSelectedView(const Snapshot& snapshot) {
         ImGui::Separator();
-        if (!ImGui::BeginTabBar("ProfilerMainTabs"))
-            return;
-
-        if (ImGui::BeginTabItem("Table")) {
-            drawMainTimerTable(snapshot);
-            ImGui::EndTabItem();
-        }
-
-        if (ImGui::BeginTabItem("Diagram")) {
-            drawDiagramWindow(snapshot);
-            ImGui::EndTabItem();
-        }
-
-        if (ImGui::BeginTabItem("Frames")) {
-            drawFramesTab(snapshot);
-            ImGui::EndTabItem();
-        }
-
-        if (ImGui::BeginTabItem("Timeline")) {
-            drawTimelineTab(snapshot);
-            ImGui::EndTabItem();
-        }
-
-        if (ImGui::BeginTabItem("Values")) {
-            drawValuesTab(snapshot);
-            ImGui::EndTabItem();
-        }
-
-        ImGui::EndTabBar();
+        const auto& view = d_view.getValue();
+        if (view == "Diagram") drawDiagramWindow(snapshot);
+        else if (view == "Frames") drawFramesTab(snapshot);
+        else if (view == "Timeline") drawTimelineTab(snapshot);
+        else if (view == "Values") drawValuesTab(snapshot);
+        else if (view == "Breakdown") drawDistributionTab(snapshot);
+        else if (view == "Filters") drawFiltersWindow(snapshot);
+        else if (view == "Configuration") ImGui::TextDisabled("Archived captures are read-only.");
+        else drawMainTimerTable(snapshot);
     }
 
     void drawSummary(const Snapshot & snapshot) {
@@ -744,7 +764,7 @@ private:
             ImGuiTableFlags_Resizable |
             ImGuiTableFlags_ScrollY;
 
-        if (!ImGui::BeginTable("ProfilerValues", 8, flags, ImVec2(0.0f, 460.0f)))
+        if (!ImGui::BeginTable("ProfilerValues", 8, flags, ImVec2(0.0f, std::max(100.0f, ImGui::GetContentRegionAvail().y))))
             return;
 
         ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 2.5f);
@@ -1101,7 +1121,7 @@ private:
             ImGui::TextDisabled("The selected parent has no direct visible children; only its own duration is shown.");
 
         const std::string plot_id = std::string("Per-frame duration###frames_") + m_frame_root_path;
-        if (ImPlot::BeginPlot(plot_id.c_str(), ImVec2(-1.0f, 390.0f))) {
+        if (ImPlot::BeginPlot(plot_id.c_str(), ImVec2(-1.0f, std::max(160.0f, ImGui::GetContentRegionAvail().y * 0.65f)))) {
             ImPlot::SetupAxes("Frame call (0..N)", "Duration inside frame (ms)",
                               ImPlotAxisFlags_None, ImPlotAxisFlags_AutoFit);
             // With 100 calls the default visible domain is exactly 0..100.
@@ -1507,7 +1527,7 @@ private:
             std::to_string(root.event_id) + "/" + std::to_string(level);
         const bool refit = m_timeline_axis_key != axis_key;
         if (refit) m_timeline_axis_key = axis_key;
-        if (ImPlot::BeginPlot("Task activity###timeline", ImVec2(-1.0f, 170.0f),
+        if (ImPlot::BeginPlot("Task activity###timeline", ImVec2(-1.0f, std::max(120.0f, ImGui::GetContentRegionAvail().y * 0.45f)),
                               ImPlotFlags_NoLegend)) {
             ImPlot::SetupAxes("Time from call start (ms)", nullptr,
                               ImPlotAxisFlags_None, ImPlotAxisFlags_NoDecorations);
@@ -1607,7 +1627,7 @@ private:
         if (ImGui::BeginTable("TimelineEvents", 6,
                               ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
                                   ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable,
-                              ImVec2(0.0f, 300.0f))) {
+                              ImVec2(0.0f, std::max(100.0f, ImGui::GetContentRegionAvail().y)))) {
             ImGui::TableSetupColumn("Task", ImGuiTableColumnFlags_WidthStretch, 2.6f);
             ImGui::TableSetupColumn("Start ms");
             ImGui::TableSetupColumn("Duration ms");
@@ -1786,15 +1806,20 @@ private:
         }
     }
 
+    std::string auxiliaryWindowName(const char* view) const {
+        return getName() + " - " + view + "###Profiler_" + view + "_" +
+               std::to_string(reinterpret_cast<std::uintptr_t>(this));
+    }
+
     void drawAuxiliaryWindows(const Snapshot * snapshot) {
         if (m_show_advanced) {
-            if (ImGui::Begin("Profiler - Advanced capture", &m_show_advanced))
+            if (ImGui::Begin(auxiliaryWindowName("Advanced capture").c_str(), &m_show_advanced))
                 drawAdvancedCaptureWindow();
             ImGui::End();
         }
 
         if (m_show_filters && snapshot) {
-            if (ImGui::Begin("Profiler - Filters", &m_show_filters))
+            if (ImGui::Begin(auxiliaryWindowName("Filters").c_str(), &m_show_filters))
                 drawFiltersWindow(*snapshot);
             ImGui::End();
         }
@@ -2149,7 +2174,7 @@ private:
         ImGui::TextDisabled("Diagram and table show the whole current level. Double-click a task to inspect its children.");
 
         if (level_total_ms > 0.0 &&
-            ImPlot::BeginPlot("Current level distribution", ImVec2(-1.0f, 340.0f),
+            ImPlot::BeginPlot("Current level distribution", ImVec2(-1.0f, std::max(160.0f, ImGui::GetContentRegionAvail().y * 0.6f)),
                               ImPlotFlags_Equal)) {
             ImPlot::SetupLegend(ImPlotLocation_NorthEast, ImPlotLegendFlags_None);
             ImPlot::PlotPieChart(m_pie_cache.labels.data(), m_pie_cache.percentages.data(),
@@ -2187,7 +2212,7 @@ private:
         if (ImGui::BeginTable("DiagramLevelTasks", 5,
                               ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
                                   ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY,
-                              ImVec2(0.0f, 260.0f))) {
+                              ImVec2(0.0f, std::max(100.0f, ImGui::GetContentRegionAvail().y)))) {
             ImGui::TableSetupColumn("Task", ImGuiTableColumnFlags_WidthStretch, 2.4f);
             ImGui::TableSetupColumn("% selection");
             ImGui::TableSetupColumn("Total ms");
