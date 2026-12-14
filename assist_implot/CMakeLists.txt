@@ -27,6 +27,8 @@ target_link_libraries(${PROJECT_NAME}
 )
 
 assist_create_plugin(${PROJECT_NAME}
+    description [[Statistics and profiling: configuration, timeline, diagrams and tables.]]
+    gui [[ShowStats|Stats]]
     persistence [[silent]]
     auto-load [[
 assist_imgui

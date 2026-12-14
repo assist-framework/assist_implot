@@ -47,6 +47,7 @@ public:
 
     Params<std::string> d_view;
     Params<bool> d_show_summary;
+    Params<bool> d_show_children;
 
     const char* description() const override {
         return "Independent profiler view: Configuration, Table, Diagram, Frames, Timeline or Values. Create several GUIs and split them to compare views.";
@@ -81,6 +82,7 @@ public:
     ShowStats()
         : d_view(_init(std::string("Table"), "view", "Profiler panel displayed by this GUI"))
         , d_show_summary(_init(false, "show_summary", "Show capture summary above this view"))
+        , d_show_children(_init(true, "show_children", "Show the child list below plots"))
         , d_filer(_init("filer", "Legacy display filter"))
         , d_ellapsed(_init(1000.0, "ellapsed", "Duration capture window in milliseconds"))
         , d_history_capacity(_init(120u, "history_size", "Completed profiler captures retained"))
@@ -521,7 +523,13 @@ private:
             }
             ImGui::EndCombo();
         }
-        if (d_view.getValue() != "Configuration") {
+        const auto& view = d_view.getValue();
+        if (view == "Diagram" || view == "Timeline" || view == "Frames") {
+            ImGui::SameLine();
+            bool show = d_show_children.getValue();
+            if (ImGui::Checkbox("Child list", &show)) d_show_children.setValue(show);
+        }
+        if (view != "Configuration") {
             ImGui::SameLine();
             bool summary = d_show_summary.getValue();
             if (ImGui::Checkbox("Summary", &summary)) d_show_summary.setValue(summary);
@@ -1121,7 +1129,9 @@ private:
             ImGui::TextDisabled("The selected parent has no direct visible children; only its own duration is shown.");
 
         const std::string plot_id = std::string("Per-frame duration###frames_") + m_frame_root_path;
-        if (ImPlot::BeginPlot(plot_id.c_str(), ImVec2(-1.0f, std::max(160.0f, ImGui::GetContentRegionAvail().y * 0.65f)))) {
+        const float plotHeight = d_show_children.getValue() ? ImGui::GetContentRegionAvail().y * 0.65f
+            : ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing();
+        if (ImPlot::BeginPlot(plot_id.c_str(), ImVec2(-1.0f, std::max(160.0f, plotHeight)))) {
             ImPlot::SetupAxes("Frame call (0..N)", "Duration inside frame (ms)",
                               ImPlotAxisFlags_None, ImPlotAxisFlags_AutoFit);
             // With 100 calls the default visible domain is exactly 0..100.
@@ -1151,6 +1161,7 @@ private:
         ImGui::TextDisabled("selected frame #%d | duration %.4f ms | capture t=%.3f ms",
                             m_inspect_call, eventDuration(selected_frame), selected_frame.start_ms);
 
+        if (!d_show_children.getValue()) return;
         ImGui::TextUnformatted("Displayed curves");
         if (ImGui::BeginTable("FrameAutomaticCurves", 8,
                               ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
@@ -1407,15 +1418,9 @@ private:
         }
 
         const bool whole_capture = m_timeline_root_path == "__capture__";
-        if (ImGui::SmallButton("Whole capture")) {
-            m_timeline_root_path = "__capture__";
-            m_inspect_call = 1;
-            d_timeline_level.setValue(1);
-        }
-        ImGui::SameLine();
-        std::string chosen_root = whole_capture ? defaultAnalysisPath(snapshot)
-                                                : m_timeline_root_path;
-        const bool chose_timer = drawTimerPathSelector("Inspect timer", snapshot, chosen_root);
+        std::string chosen_root = m_timeline_root_path;
+        const bool chose_timer = drawTimerPathSelector("Inspect timer", snapshot, chosen_root,
+                                                       whole_capture ? "All tasks" : "<timer>");
         if (chose_timer) {
             m_timeline_root_path = chosen_root;
             m_inspect_call = 1;
@@ -1428,7 +1433,7 @@ private:
         std::size_t call_count = 1;
         if (m_timeline_root_path == "__capture__") {
             m_capture_root = TimelineRecord{};
-            m_capture_root.label = "Whole capture";
+            m_capture_root.label = "All tasks";
             m_capture_root.path = "__capture__";
             m_capture_root.end_ms = snapshot.capture.wall_ms;
             for (const auto& event : snapshot.timeline)
@@ -1461,11 +1466,13 @@ private:
             std::reverse(call_chain.begin(), call_chain.end());
         }
         ImGui::PushID("timeline_breadcrumb");
-        if (ImGui::SmallButton("Capture")) {
+        if (ImGui::SmallButton("All tasks")) {
             m_timeline_root_path = "__capture__";
             m_inspect_call = 1;
             d_timeline_level.setValue(1);
         }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Show all recorded tasks over the full measurement interval.");
         for (const TimelineRecord* ancestor : call_chain) {
             ImGui::SameLine(); ImGui::TextDisabled("/"); ImGui::SameLine();
             ImGui::PushID(ancestor->event_id);
@@ -1486,10 +1493,6 @@ private:
         }
         ImGui::PopID();
 
-        ImGui::Text("%s | call %d/%zu | %.4f ms | capture t=[%.3f, %.3f] ms",
-                    root.path.c_str(), m_inspect_call, call_count, root_duration,
-                    root.start_ms, root.end_ms);
-
         ensureTimelineCall(root);
         const int max_level = static_cast<int>(tc.levels.size()) - 1;
         const int level = std::clamp(d_timeline_level.getValue(), 0, max_level);
@@ -1503,11 +1506,6 @@ private:
             d_timeline_level.setValue(level + 1);
         const auto & display = tc.levels[static_cast<std::size_t>(level)];
         const auto & level_events = display.events;
-        const double active_ms = display.active_ms;
-        ImGui::Text("%zu calls at this level | %.4f ms active (%.1f%% of call)",
-                    level_events.size(), active_ms,
-                    root_duration > 0.0 ? 100.0 * active_ms / root_duration : 0.0);
-        ImGui::TextDisabled("Every task at this level is shown; double-click a bar or row to inspect that call.");
 
         std::string next_root;
         int next_call = 1;
@@ -1527,7 +1525,9 @@ private:
             std::to_string(root.event_id) + "/" + std::to_string(level);
         const bool refit = m_timeline_axis_key != axis_key;
         if (refit) m_timeline_axis_key = axis_key;
-        if (ImPlot::BeginPlot("Task activity###timeline", ImVec2(-1.0f, std::max(120.0f, ImGui::GetContentRegionAvail().y * 0.45f)),
+        const float plotHeight = d_show_children.getValue() ? ImGui::GetContentRegionAvail().y * 0.45f
+            : ImGui::GetContentRegionAvail().y - ImGui::GetTextLineHeightWithSpacing();
+        if (ImPlot::BeginPlot("Task activity###timeline", ImVec2(-1.0f, std::max(120.0f, plotHeight)),
                               ImPlotFlags_NoLegend)) {
             ImPlot::SetupAxes("Time from call start (ms)", nullptr,
                               ImPlotAxisFlags_None, ImPlotAxisFlags_NoDecorations);
@@ -1618,13 +1618,12 @@ private:
         if (level_events.empty())
             ImGui::TextDisabled("No calls at this level in this captured root call.");
         else if (level_events.size() > m_timeline_draw_limit)
-            ImGui::TextDisabled("Displaying at most %zu intervals; table includes all calls.",
+            ImGui::TextDisabled("Displaying at most %zu intervals.",
                                 m_timeline_draw_limit);
-        ImGui::TextDisabled("Bars show timers; narrow markers show timestamped valSet samples. Empty spans are idle.");
 
         // The readable table uses exactly the same current-level events as the
         // plot, in time order.
-        if (ImGui::BeginTable("TimelineEvents", 6,
+        if (d_show_children.getValue() && ImGui::BeginTable("TimelineEvents", 6,
                               ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
                                   ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable,
                               ImVec2(0.0f, std::max(100.0f, ImGui::GetContentRegionAvail().y)))) {
@@ -2174,7 +2173,7 @@ private:
         ImGui::TextDisabled("Diagram and table show the whole current level. Double-click a task to inspect its children.");
 
         if (level_total_ms > 0.0 &&
-            ImPlot::BeginPlot("Current level distribution", ImVec2(-1.0f, std::max(160.0f, ImGui::GetContentRegionAvail().y * 0.6f)),
+            ImPlot::BeginPlot("Current level distribution", ImVec2(-1.0f, std::max(160.0f, ImGui::GetContentRegionAvail().y * (d_show_children.getValue() ? 0.6f : 1.0f))),
                               ImPlotFlags_Equal)) {
             ImPlot::SetupLegend(ImPlotLocation_NorthEast, ImPlotLegendFlags_None);
             ImPlot::PlotPieChart(m_pie_cache.labels.data(), m_pie_cache.percentages.data(),
@@ -2209,6 +2208,7 @@ private:
             ImGui::TextDisabled("No measured tasks at this level.");
         }
 
+        if (!d_show_children.getValue()) return;
         if (ImGui::BeginTable("DiagramLevelTasks", 5,
                               ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
                                   ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY,
@@ -2483,9 +2483,10 @@ private:
 
     static bool drawTimerPathSelector(const char * label,
                                       const Snapshot & snapshot,
-                                      std::string & path) {
+                                      std::string & path,
+                                      const char* emptyPreview = "<timer>") {
         const TimerStats * selected = Timer::findTimer(snapshot, path);
-        const char * preview = selected ? selected->path.c_str() : "<timer>";
+        const char * preview = selected ? selected->path.c_str() : emptyPreview;
         bool changed = false;
         ImGui::SetNextItemWidth(360.0f);
         if (ImGui::BeginCombo(label, preview)) {
